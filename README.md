@@ -2,6 +2,18 @@
 
 Нативний локальний аудіоплеєр для macOS. Застосунок відтворює локальні файли, підтримує чергу, випадковий порядок, повтор, баланс і окреме вікно плейлиста.
 
+## Завантаження
+
+[Завантажити MileniAmp для macOS](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip)
+або переглянути [усі релізи](https://github.com/olehdutko/MileniAmp/releases).
+
+Збірка призначена для Mac з Apple Silicon (M1 або новішим) і macOS 14+.
+Розпакуйте ZIP, щоб отримати `MileniAmp.app`. Збірка має локальний підпис
+і не пройшла нотаризацію Apple, тому macOS може заблокувати перший запуск.
+[Документація Apple про відкриття застосунків](https://support.apple.com/en-us/102445).
+
+[Приклад класичного скіну та інструкція з імпорту](Skins/README.md).
+
 ## Запуск
 
 Цільова платформа — macOS 14+ на Apple Silicon. Локальну збірку перевірено на macOS 26.5.1 з Xcode 26.1.1 і Swift 6.2.1.
