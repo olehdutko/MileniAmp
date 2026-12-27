@@ -1,0 +1,11 @@
+# Походження ресурсів
+
+| Ресурс | Походження | Використання |
+|---|---|---|
+| `App/Resources/RetroAmpIcon.png`, `App/Resources/RetroAmp.icns` | Створено для RetroAmp за допомогою ImageGen. Мотив жовтої блискавки взято із зображення, наданого користувачем. | Вихідна іконка для варіантів MileniAmp |
+| `App/Resources/MileniAmpIcon.png`, `App/Resources/MileniAmp.icns` | Варіант зі срібною «М» та золотою блискавкою, створений в ImageGen на основі попередньої іконки й вибраний користувачем. | Іконка MileniAmp у macOS |
+| `App/Resources/{en,uk}.lproj/Localizable.strings` | Тексти створено для RetroAmp | Інтерфейс |
+| `Packages/RetroCore/Tests/AudioKit/Fixtures/silence.*`, `silence-*.m4a` | Нульові PCM-відліки, стиснені локально для відповідних форматів | Тестові дані |
+| `Packages/RetroCore/Sources/ThemeKit/ThemePalette.swift` | Власні кольорові палітри «Графіт», «Слива» і «Ретро» | Теми панелей та візуалізатора |
+
+Робоча ліцензія вихідного коду — MIT згідно зі специфікацією. Підтвердження автора потрібне перед публікацією.

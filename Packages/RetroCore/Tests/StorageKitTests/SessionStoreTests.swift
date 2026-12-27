@@ -1,0 +1,79 @@
+import Foundation
+import PlayerDomain
+import StorageKit
+import Testing
+
+@Test func sessionRoundTripKeepsDuplicatesBookmarksAndSettings() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("track.wav")
+    try Data("fixture".utf8).write(to: url)
+    let first = QueueEntry.selectedFile(url)
+    let second = QueueEntry.selectedFile(url)
+    let store = SessionStore(file: directory.appendingPathComponent("state-v1.json"))
+    var snapshot = SavedSession()
+    snapshot.queue = [first, second]
+    snapshot.selectedEntry = second.id
+    snapshot.position = 7
+    snapshot.volume = 0.25
+    snapshot.theme = "plum"
+    snapshot.shuffle = true
+    snapshot.zoom = 3
+    snapshot.windows["player"] = .init(frame: CGRect(x: 20, y: 80, width: 750, height: 300), visible: true, scale: 1.375, manuallySized: true)
+    try store.save(snapshot)
+
+    guard case let .restored(restored) = try store.load() else {
+        Issue.record("Expected restored session")
+        return
+    }
+    #expect(restored == snapshot)
+    #expect(restored.restoredQueue.map(\.id) == [first.id, second.id])
+    #expect(restored.restoredQueue[1].requiresBookmark)
+    let access = try restored.restoredQueue[1].openPlaybackAccess()
+    let resolved = access.url
+    #expect(resolved.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path)
+    #expect(try Data(contentsOf: resolved) == Data("fixture".utf8))
+}
+
+@Test func malformedSessionIsBackedUpBeforeDefaultsCanOverwriteIt() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("state-v1.json")
+    let store = SessionStore(file: file)
+    guard case .missing = try store.load() else {
+        Issue.record("Expected a missing state file")
+        return
+    }
+    let invalid = Data("{broken".utf8)
+    try invalid.write(to: file)
+    guard case let .recovered(backup) = try store.load() else {
+        Issue.record("Expected a preserved backup")
+        return
+    }
+    #expect(try Data(contentsOf: file) == invalid)
+    #expect(try Data(contentsOf: backup) == invalid)
+    try store.save(SavedSession())
+    #expect(try Data(contentsOf: backup) == invalid)
+}
+
+@Test func missingBookmarkDoesNotAuthorizeLastKnownPath() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("exists.wav")
+    try Data("fixture".utf8).write(to: file)
+    var snapshot = SavedSession()
+    snapshot.queue = [QueueEntry(url: file)]
+    let restored = try #require(snapshot.restoredQueue.first)
+    #expect(restored.isUnavailable)
+    #expect(throws: (any Error).self) { try restored.openPlaybackAccess() }
+
+    var invalid = restored
+    invalid.bookmark = Data("invalid bookmark".utf8)
+    #expect(throws: (any Error).self) { try invalid.openPlaybackAccess() }
+}
+
+private func temporaryDirectory() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    return folder
+}
