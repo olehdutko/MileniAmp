@@ -105,7 +105,7 @@ MUST — критерій випуску; SHOULD — реалізувати аб
 | FR-005 | Next/previous | Детермінована queue policy, без out-of-bounds |
 | FR-006 | Volume 0…1, balance -1…1 | Значення clamp, finite validation; volume 0 приглушує, не pause |
 | FR-007 | Repeat off/one/all та shuffle | Кожен entry один раз за shuffle cycle, repeat згідно правил |
-| FR-008 | Display current title, elapsed/remaining time, duration, state | Невідоме значення показано як —, не вигадується bitrate/duration |
+| FR-008 | Display current title, elapsed/remaining time, duration, state | Невідоме значення показано як —, не вигадується bitrate/duration. Повний плеєр і мініплеєр використовують назву з тега Title, за його відсутності показують ім’я файлу. Альбом розташований над назвою в мініплеєрі, має відтінок альбому з плейлиста та вміщується в наявну висоту. |
 | FR-009 | Unsupported, corrupt, missing або denied file | Локалізована помилка, app не падає, черга не губиться |
 | FR-010 | Output change / sleep-wake | Recovery або зрозуміла помилка; не autoplay після stop |
 | FR-011 | MP3, WAV/AIFF, AAC/M4A, ALAC, FLAC test matrix | Документовано supported/unsupported за фактичним запуском; базові формати мають пройти |

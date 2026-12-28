@@ -502,16 +502,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let skinColors = modernView?.playlistColors
         let baseInk = (skinColors?.text ?? palette.foreground).appKit
         let currentInk = (skinColors?.current ?? (classicView != nil ? palette.playing : palette.foreground)).appKit
-        let lightInk = baseInk.usingColorSpace(.sRGB).map {
-            $0.redComponent * 0.2126 + $0.greenComponent * 0.7152 + $0.blueComponent * 0.0722 >= 0.5
-        } ?? true
-        let artistTone = lightInk ? NSColor(srgbRed: 0.55, green: 0.82, blue: 1, alpha: 1)
-            : NSColor(srgbRed: 0.09, green: 0.33, blue: 0.49, alpha: 1)
-        let albumTone = lightInk ? NSColor(srgbRed: 0.83, green: 0.70, blue: 0.97, alpha: 1)
-            : NSColor(srgbRed: 0.42, green: 0.23, blue: 0.50, alpha: 1)
-
-        let artistInk = baseInk.blended(withFraction: 0.78, of: artistTone) ?? artistTone
-        let albumInk = baseInk.blended(withFraction: 0.78, of: albumTone) ?? albumTone
+        let (artistInk, albumInk) = playlistTagInks(for: baseInk)
         let titleInk = entry.isUnavailable ? NSColor.secondaryLabelColor : (active ? currentInk : baseInk)
         let line = NSMutableAttributedString()
         func append(_ value: String, ink: NSColor) {

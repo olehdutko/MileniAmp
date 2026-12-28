@@ -128,13 +128,14 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             MainActor.assumeIsolated { self?.backend.prepareForSleep() }
         }
         trackMetadata.onChange = { [weak self] in
+            self?.refresh()
             self?.playlist?.refreshMetadata()
             self?.queueBrowser.refreshMetadata()
         }
-        trackMetadata.update(player.state.entries)
+        trackMetadata.update(player.state.entries, active: player.state.active)
         player.onChange = { [weak self] in
             guard let self else { return }
-            self.trackMetadata.update(self.player.state.entries)
+            self.trackMetadata.update(self.player.state.entries, active: self.player.state.active)
             self.refresh()
             self.playlist?.refresh()
             self.queueBrowser.refresh()
@@ -651,7 +652,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         guard activePlayerWindow?.attachedSheet == nil else { return }
         if miniPlayer == nil {
-            let controller = MiniPlayer(player: player)
+            let controller = MiniPlayer(player: player, metadata: trackMetadata, albumInk: playlistAlbumInk)
             controller.window?.delegate = self
             controller.onShowFullPlayer = { [weak self] in self?.showFullPlayer() }
             if let mini = controller.window, let window, let screen = window.screen ?? NSScreen.main {
@@ -1207,6 +1208,12 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         refresh()
     }
 
+    private var playlistAlbumInk: NSColor {
+        let theme = themeLibrary?.themes.first { $0.id.uuidString == themeID }
+        let foreground = theme?.modernPlaylist?.playlistColors?.text ?? palette.foreground
+        return playlistTagInks(for: foreground.appKit).album
+    }
+
     private func applyPalette() {
         let glass = themeID == "glass"
         panels.setBackground(palette.background.appKit, for: .player)
@@ -1250,6 +1257,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         elapsed.font = .monospacedDigitSystemFont(ofSize: glass ? 19 : 12, weight: .semibold)
         elapsed.contentTintColor = glass ? palette.playing.appKit : nil
         playlist?.applyPalette(palette)
+        miniPlayer?.setAlbumInk(playlistAlbumInk)
         visualizer.colors = palette.visualizer
         let imported = themeLibrary?.themes.first { $0.id.uuidString == themeID }
         if let artwork = playlist?.applySkin(imported) { panels.applyArtwork(artwork, for: .playlist) }
@@ -1321,8 +1329,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         equalizer?.refreshMeter()
         let state = player.state
         let playing = state.phase == .playing
-        title.stringValue = state.active?.title ?? state.active?.url.deletingPathExtension().lastPathComponent ?? localized("noTrack")
-        title.toolTip = state.active?.url.lastPathComponent
+        title.stringValue = state.active.map { trackMetadata.playerTitle(for: $0) ?? "—" } ?? localized("noTrack")
+        title.toolTip = state.active == nil ? nil : title.stringValue
         status.stringValue = localized(state.failure?.rawValue ?? sessionWarning ?? state.phase.rawValue)
         status.textColor = state.failure != nil ? .systemRed : (playing ? palette.playing.appKit : palette.accent.appKit)
         let playLabel = localized(playing ? "pause" : "play")

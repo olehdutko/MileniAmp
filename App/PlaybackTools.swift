@@ -5,17 +5,32 @@ import PlayerDomain
 import StorageKit
 import ThemeKit
 
+func playlistTagInks(for base: NSColor) -> (artist: NSColor, album: NSColor) {
+    let lightInk = base.usingColorSpace(.sRGB).map {
+        $0.redComponent * 0.2126 + $0.greenComponent * 0.7152 + $0.blueComponent * 0.0722 >= 0.5
+    } ?? true
+    let artist = lightInk ? NSColor(srgbRed: 0.55, green: 0.82, blue: 1, alpha: 1)
+        : NSColor(srgbRed: 0.09, green: 0.33, blue: 0.49, alpha: 1)
+    let album = lightInk ? NSColor(srgbRed: 0.83, green: 0.70, blue: 0.97, alpha: 1)
+        : NSColor(srgbRed: 0.42, green: 0.23, blue: 0.50, alpha: 1)
+    return (base.blended(withFraction: 0.78, of: artist) ?? artist,
+            base.blended(withFraction: 0.78, of: album) ?? album)
+}
+
 @MainActor
 final class MiniPlayer: NSWindowController {
     private let player: PlayerController
+    private let metadata: TrackMetadataIndex
+    private let album = NSTextField(labelWithString: "")
     private let track = NSTextField(labelWithString: "")
     private let play = NSButton()
     private let previous = NSButton()
     private let next = NSButton()
     var onShowFullPlayer: (() -> Void)?
 
-    init(player: PlayerController) {
+    init(player: PlayerController, metadata: TrackMetadataIndex, albumInk: NSColor) {
         self.player = player
+        self.metadata = metadata
         let panel = RetroAmpPanelWindow(contentRect: CGRect(x: 0, y: 0, width: 248, height: 56),
                                        styleMask: .borderless, backing: .buffered, defer: false)
         super.init(window: panel)
@@ -35,6 +50,12 @@ final class MiniPlayer: NSWindowController {
         shell.autoresizingMask = [.width, .height]
         content.addSubview(shell)
 
+        album.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+        album.alignment = .center
+        album.lineBreakMode = .byTruncatingTail
+        album.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        album.setAccessibilityIdentifier("mini.album")
+        album.textColor = albumInk
         track.font = NSFont(name: "Menlo-Bold", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .semibold)
         track.textColor = ThemePalette.glass.foreground.appKit
         track.alignment = .center
@@ -47,16 +68,18 @@ final class MiniPlayer: NSWindowController {
         let controls = NSStackView(views: [previous, play, next])
         controls.spacing = 4
         controls.alignment = .centerY
-        let layout = NSStackView(views: [track, controls])
+        let layout = NSStackView(views: [album, track, controls])
         layout.orientation = .vertical
         layout.alignment = .centerX
         layout.spacing = 1
+        layout.setCustomSpacing(3, after: track)
         layout.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(layout)
         NSLayoutConstraint.activate([
             layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 17),
             layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -17),
             layout.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            album.widthAnchor.constraint(equalTo: layout.widthAnchor),
             track.widthAnchor.constraint(equalTo: layout.widthAnchor)
         ])
         refresh()
@@ -69,7 +92,7 @@ final class MiniPlayer: NSWindowController {
         button.imagePosition = .imageOnly
         button.isBordered = false
         button.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 18).isActive = true
         button.contentTintColor = ThemePalette.glass.foreground.appKit
         button.toolTip = localized(label)
         button.setAccessibilityLabel(localized(label))
@@ -81,7 +104,10 @@ final class MiniPlayer: NSWindowController {
     func refresh() {
         let state = player.state
         let label = localized(state.phase == .playing ? "pause" : "play")
-        track.stringValue = state.active?.title ?? state.active?.url.deletingPathExtension().lastPathComponent ?? localized("noTrack")
+        let albumName = state.active.flatMap { metadata[$0.url].album }
+        album.stringValue = albumName ?? ""
+        album.isHidden = albumName == nil
+        track.stringValue = state.active.map { metadata.playerTitle(for: $0) ?? "—" } ?? localized("noTrack")
         play.image = NSImage(systemSymbolName: state.phase == .playing ? "pause.fill" : "play.fill", accessibilityDescription: nil)
         play.setAccessibilityLabel(label)
         play.toolTip = label
@@ -89,6 +115,8 @@ final class MiniPlayer: NSWindowController {
         previous.isEnabled = play.isEnabled
         next.isEnabled = play.isEnabled
     }
+
+    func setAlbumInk(_ color: NSColor) { album.textColor = color }
 
     @objc private func goBack() { player.perform { $0.previous() } }
     @objc private func goNext() { player.perform { $0.next() } }
@@ -149,7 +177,12 @@ final class TrackMetadataIndex {
 
     subscript(url: URL) -> TrackMetadata { loaded[url] ?? TrackMetadata() }
 
-    func update(_ entries: [QueueEntry]) {
+    func playerTitle(for entry: QueueEntry) -> String? {
+        guard let tags = loaded[entry.url] else { return nil }
+        return tags.title ?? entry.url.deletingPathExtension().lastPathComponent
+    }
+
+    func update(_ entries: [QueueEntry], active: QueueEntry? = nil) {
         var next: [URL: Source] = [:]
         var order: [URL] = []
         for entry in entries {
@@ -160,6 +193,11 @@ final class TrackMetadataIndex {
                 order.append(url)
                 next[url] = Source(entry: entry)
             }
+        }
+        if let active {
+            next[active.url] = next[active.url] ?? Source(entry: active)
+            order.removeAll { $0 == active.url }
+            order.insert(active.url, at: 0)
         }
         guard next != sources || order != orderedURLs else { return }
         let invalidated = Set(loaded.keys.filter { next[$0] == nil || next[$0] != sources[$0] })
@@ -188,7 +226,7 @@ final class TrackMetadataIndex {
         var updated = false
         for (source, tags) in result where sources[source.entry.url] == source {
             loaded[source.entry.url] = tags
-            updated = updated || !tags.searchFields.isEmpty
+            updated = true
         }
         reading = nil
         if updated { onChange?() }
