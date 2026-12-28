@@ -984,11 +984,40 @@ final class GlassControlPlate: NSView {
 
 @MainActor
 final class GlassPanelShell: NSView {
+    enum Shape {
+        case panel, capsule
+    }
+
+    var shape: Shape = .panel {
+        didSet { needsDisplay = true }
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
-        guard rect.width > 224, rect.height > 145 else { return }
+        guard !rect.isEmpty else { return }
+        let outline: NSBezierPath
+        switch shape {
+        case .panel:
+            guard rect.width > 224, rect.height > 145 else { return }
+            outline = panelOutline(in: rect)
+        case .capsule:
+            let radius = min(rect.width, rect.height) / 2
+            outline = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        }
+
+        let highlight = NSColor(srgbRed: 0.25, green: 0.44, blue: 0.67, alpha: 0.97)
+        let deepBlue = NSColor(srgbRed: 0.06, green: 0.14, blue: 0.25, alpha: 0.98)
+        let edgeBlue = NSColor(srgbRed: 0.14, green: 0.29, blue: 0.46, alpha: 0.98)
+        NSGradient(colorsAndLocations: (edgeBlue, 0), (deepBlue, 0.32), (deepBlue, 0.73), (highlight, 1))?
+            .draw(in: outline, angle: 75)
+        NSColor(srgbRed: 0.48, green: 0.76, blue: 1, alpha: 0.78).setStroke()
+        outline.lineWidth = 1.5
+        outline.stroke()
+    }
+
+    private func panelOutline(in rect: CGRect) -> NSBezierPath {
         let left = rect.minX, right = rect.maxX, bottom = rect.minY, top = rect.maxY
         let outline = NSBezierPath()
         outline.move(to: CGPoint(x: left + 42, y: top))
@@ -1033,15 +1062,7 @@ final class GlassPanelShell: NSView {
                       controlPoint1: CGPoint(x: left, y: top - 15),
                       controlPoint2: CGPoint(x: left + 19, y: top))
         outline.close()
-
-        let highlight = NSColor(srgbRed: 0.25, green: 0.44, blue: 0.67, alpha: 0.97)
-        let deepBlue = NSColor(srgbRed: 0.06, green: 0.14, blue: 0.25, alpha: 0.98)
-        let edgeBlue = NSColor(srgbRed: 0.14, green: 0.29, blue: 0.46, alpha: 0.98)
-        NSGradient(colorsAndLocations: (edgeBlue, 0), (deepBlue, 0.32), (deepBlue, 0.73), (highlight, 1))?
-            .draw(in: outline, angle: 75)
-        NSColor(srgbRed: 0.48, green: 0.76, blue: 1, alpha: 0.78).setStroke()
-        outline.lineWidth = 1.5
-        outline.stroke()
+        return outline
     }
 }
 

@@ -30,7 +30,7 @@ final class MiniPlayer: NSWindowController {
         content.onDoubleClick = { [weak self] in self?.onShowFullPlayer?() }
         panel.contentView = content
         let shell = GlassPanelShell(frame: content.bounds)
-        shell.setBoundsSize(CGSize(width: 344, height: 154))
+        shell.shape = .capsule
         shell.autoresizingMask = [.width, .height]
         content.addSubview(shell)
 
