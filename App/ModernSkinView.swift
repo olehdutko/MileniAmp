@@ -265,14 +265,17 @@ final class ModernSkinView: NSView {
 
     func refreshEqualizer(gains: [Float], enabled: Bool, available: [Bool]) {
         for (index, control) in bandControls {
-            control.refresh(value: gains[index], available: available[index])
+            control.refresh(value: gains[index], available: enabled && available[index])
         }
         for slider in fallbackSliders {
             let index = slider.tag
             if slider.floatValue != gains[index] { slider.floatValue = gains[index] }
-            slider.isEnabled = available[index]
+            slider.isEnabled = enabled && available[index]
         }
         for case let button as ModernButton in subviews where button.command == .eqToggle {
+            let title = equalizerToggleTitle(isEnabled: enabled)
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
             button.setAccessibilityValue(enabled ? 1 : 0)
         }
     }

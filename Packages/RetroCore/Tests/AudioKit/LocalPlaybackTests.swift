@@ -12,6 +12,40 @@ private let formats = [
 @MainActor
 @Suite(.serialized)
 struct LocalPlaybackTests {
+    @Test func cueSliceClampsSeekingAndContinuesToFileEnd() throws {
+        let playback = LocalPlayback()
+        let url = fixture("silence.wav")
+        try playback.open(url, cueTrack: CueTrack(index: 1, startFrame: 6, endFrame: 18))
+        #expect(abs(playback.duration - 0.16) < 0.001)
+        try playback.seek(to: 3)
+        #expect(playback.position == playback.duration)
+        try playback.open(url, cueTrack: CueTrack(index: 2, startFrame: 18, endFrame: nil))
+        #expect(abs(playback.duration - 0.26) < 0.001)
+        #expect(playback.position == 0)
+        #expect(throws: LocalPlayback.PlaybackError.unsupportedAudio) {
+            try playback.open(url, cueTrack: CueTrack(index: 3, startFrame: 75, endFrame: nil))
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RETROAMP_TEST_AUDIO_OUTPUT"] == "1"))
+    func cueSegmentsAdvanceWithinTheSameFile() async throws {
+        let playback = LocalPlayback()
+        let player = PlayerController(backend: LocalAudioBackend(playback: playback))
+        defer { player.perform { $0.stop() } }
+        let url = fixture("silence.wav")
+        let first = QueueEntry(url: url, cueTrack: CueTrack(index: 1, startFrame: 0, endFrame: 15))
+        let second = QueueEntry(url: url, cueTrack: CueTrack(index: 2, startFrame: 15, endFrame: nil))
+        player.perform {
+            $0.append([first, second])
+            return $0.setVolume(0) + $0.open(first.id, autoplay: true)
+        }
+        #expect(playback.hasFollowing)
+        try await waitUntil { player.state.active?.id == second.id }
+        #expect(abs((player.state.active?.duration ?? 0) - 0.3) < 0.001)
+        #expect(player.state.phase == .playing)
+        try await waitUntil { player.state.phase == .stopped }
+    }
+
     @Test(arguments: formats)
     func opensAndDecodesFixture(_ name: String) throws {
         let url = fixture(name)
@@ -86,22 +120,34 @@ struct LocalPlaybackTests {
             return url
         }
 
-        let engine = AVAudioEngine()
-        let playback = LocalPlayback(engine: engine)
-        defer { playback.stop() }
-        try playback.open(files[0])
-        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
-        try engine.start()
-        try playback.play()
-        #expect(playback.enqueueFollowing(files[1]))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
-        var samples: [Float] = []
-        for _ in 0..<22 {
-            let status = try engine.renderOffline(512, to: buffer)
-            if status == .success, let channel = buffer.floatChannelData?[0] {
-                samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        func render(gain: Float, volume: Double) throws -> [Float] {
+            let engine = AVAudioEngine()
+            let playback = LocalPlayback(engine: engine)
+            defer { playback.stop() }
+            try playback.open(files[0])
+            playback.setInputGain(gain)
+            playback.setVolume(volume)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+            try engine.start()
+            try playback.play()
+            #expect(playback.enqueueFollowing(files[1]))
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+            var samples: [Float] = []
+            for _ in 0..<22 {
+                let status = try engine.renderOffline(512, to: buffer)
+                if status == .success, let channel = buffer.floatChannelData?[0] {
+                    samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+                }
             }
+            return samples
         }
+
+        let samples = try render(gain: 0, volume: 1)
+        let peak = try #require(samples.max())
+        let withGain = try #require(render(gain: 6.0206, volume: 1).max())
+        let withBoth = try #require(render(gain: 6.0206, volume: 0.25).max())
+        #expect(abs(withGain / peak - 2) < 0.001)
+        #expect(abs(withBoth / withGain - 0.25) < 0.001)
         let positive = try #require(samples.lastIndex { $0 > 0.1 })
         let negative = try #require(samples.dropFirst(positive + 1).firstIndex { $0 < -0.1 })
         #expect(negative - positive <= 2)

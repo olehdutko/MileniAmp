@@ -2,11 +2,11 @@ import Foundation
 
 public enum PlaylistFile {
     public enum Format: String, Sendable {
-        case m3u, m3u8, pls
+        case m3u, m3u8, pls, cue
     }
 
     public enum ReadError: Error {
-        case limitExceeded, invalidEncoding, malformed
+        case limitExceeded, invalidEncoding, malformed, unsupportedExport
     }
 
     public struct Record: Sendable {
@@ -14,6 +14,15 @@ public enum PlaylistFile {
         public let url: URL?
         public let title: String?
         public let duration: TimeInterval?
+        public let cueTrack: CueTrack?
+
+        init(path: String, url: URL?, title: String?, duration: TimeInterval?, cueTrack: CueTrack? = nil) {
+            self.path = path
+            self.url = url
+            self.title = title
+            self.duration = duration
+            self.cueTrack = cueTrack
+        }
     }
 
     private struct Fields {
@@ -34,8 +43,10 @@ public enum PlaylistFile {
         let encoding = legacyEncoding.flatMap {
             [.windowsCP1251, .windowsCP1252].contains($0) ? $0 : nil
         }
-        let fallback = format == .m3u ? encoding : nil
-        guard var text = utf8 ?? fallback.flatMap({ String(data: data, encoding: $0) }) else {
+        let fallback = format == .m3u || format == .cue ? encoding : nil
+        let hasUTF16BOM = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])
+        let decodedCue = format == .cue && hasUTF16BOM ? String(data: data, encoding: .utf16) : nil
+        guard var text = decodedCue ?? utf8 ?? fallback.flatMap({ String(data: data, encoding: $0) }) else {
             throw ReadError.invalidEncoding
         }
         if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
@@ -44,6 +55,7 @@ public enum PlaylistFile {
         guard lines.allSatisfy({ $0.utf8.count <= maxLineBytes }) else {
             throw ReadError.limitExceeded
         }
+        if format == .cue { return try CueSheet.parse(lines, from: source) }
         let fields = try format == .pls ? parsePLS(lines) : parseM3U(lines)
         return try fields.compactMap { field in
             try Task.checkCancellation()
@@ -54,6 +66,7 @@ public enum PlaylistFile {
     }
 
     public static func export(_ entries: [QueueEntry], format: Format) throws -> Data {
+        guard format != .cue, entries.allSatisfy({ $0.cueTrack == nil }) else { throw ReadError.unsupportedExport }
         guard entries.count <= maxEntries else { throw ReadError.limitExceeded }
         guard entries.allSatisfy({ $0.url.isFileURL }) else { throw ReadError.malformed }
         var lines = format == .pls ? ["[playlist]", "NumberOfEntries=\(entries.count)"] : ["#EXTM3U"]
@@ -127,7 +140,7 @@ public enum PlaylistFile {
         return fields.keys.sorted().compactMap { fields[$0] }
     }
 
-    private static func resolve(_ path: String, from source: URL) -> URL? {
+    static func resolve(_ path: String, from source: URL) -> URL? {
         guard !path.hasPrefix("//"), !path.contains("\\") else { return nil }
         if let parsed = URLComponents(string: path), parsed.scheme != nil {
             guard parsed.scheme?.lowercased() == "file", parsed.user == nil, parsed.password == nil,

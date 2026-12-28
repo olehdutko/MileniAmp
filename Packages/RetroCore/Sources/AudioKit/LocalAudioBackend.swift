@@ -12,8 +12,33 @@ public final class LocalAudioBackend: PlaybackBackend {
     public var isEQEnabled: Bool { playback.isEQEnabled }
     public var availableEQBands: [Bool] { playback.availableEQBands }
 
+    public private(set) var manualEQSettings = EqualizerSettings.flat
+    public private(set) var genrePreset: GenreEQPreset?
+    public private(set) var inputGain: Float = 0
+    public var automaticGenreEQ = true {
+        didSet { if automaticGenreEQ != oldValue { applyEqualizer(enabled: isEQEnabled) } }
+    }
+
     public func setEqualizer(_ settings: EqualizerSettings, enabled: Bool) {
-        playback.setEqualizer(settings, enabled: enabled)
+        manualEQSettings = settings
+        applyEqualizer(enabled: enabled)
+    }
+
+    public func setGenrePreset(_ preset: GenreEQPreset?) {
+        guard genrePreset != preset else { return }
+        genrePreset = preset
+        if automaticGenreEQ { applyEqualizer(enabled: isEQEnabled) }
+    }
+
+    public func setInputGain(_ decibels: Float) {
+        guard decibels.isFinite else { return }
+        inputGain = min(max(decibels, -12), 12)
+        playback.setInputGain(inputGain)
+    }
+
+    private func applyEqualizer(enabled: Bool) {
+        let automatic = automaticGenreEQ ? genrePreset?.settings : nil
+        playback.setEqualizer(automatic ?? manualEQSettings, enabled: enabled)
     }
 
     public func takePeak() -> Float { playback.takePeak() }
@@ -63,7 +88,7 @@ public final class LocalAudioBackend: PlaybackBackend {
             releaseCurrentFile()
             do {
                 let access = try entry.openPlaybackAccess()
-                try playback.open(access.url)
+                try playback.open(access.url, cueTrack: entry.cueTrack)
                 currentAccess = access
                 return .loaded(ticket, playback.duration)
             } catch {
@@ -106,7 +131,7 @@ public final class LocalAudioBackend: PlaybackBackend {
         guard let entry else { attemptedFollowingID = nil; return }
         guard playback.state == .playing, entry.id != attemptedFollowingID else { return }
         attemptedFollowingID = entry.id
-        guard let access = try? entry.openPlaybackAccess(), playback.enqueueFollowing(access.url) else { return }
+        guard let access = try? entry.openPlaybackAccess(), playback.enqueueFollowing(access.url, cueTrack: entry.cueTrack) else { return }
         following = (entry.id, access)
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import PlayerDomain
 import ThemeKit
 import UniformTypeIdentifiers
@@ -8,12 +9,15 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private let player: PlayerController
     private let metadata: TrackMetadataIndex
     private let table = PlaylistTable()
-    private let scroll = NSScrollView()
+    private let scroll = PlaylistScrollView()
+    private var originalScroller: NSScroller?
+    private lazy var tickScroller = PlaylistTickScroller(frame: NSRect(x: 0, y: 0, width: 15, height: 100))
     private let columnHeader = NSTableHeaderView()
     private let files = NSPopUpButton(frame: .zero, pullsDown: true)
     private weak var content: NSView?
     private weak var nativeControls: GlassNativeRow?
-    private var glassControlPlate: NSView?
+    private weak var nativeScroll: GlassNativeRow?
+    private var glassListScale: CGFloat = 1
     private var nativeConstraints: [NSLayoutConstraint] = []
     private var playlistTop: NSLayoutConstraint?
     private var playlistFooterLeading: NSLayoutConstraint?
@@ -49,12 +53,21 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private var metadataPopover: NSPopover?
     private var palette = ThemePalette.graphite
     private var glassAppearance = false
+    private var usesGlassList: Bool { glassAppearance && classicView == nil && modernView == nil }
     private var footerTextWidth: CGFloat = 0
     private var footerUsesIcons = false
     private var measuredAddTitleWidth: CGFloat = 0
-    private static let glassRowHeight: CGFloat = 23
+    private var glassListFont: NSFont {
+        let size = glassPointSize(17, scale: glassListScale, minimum: 10)
+        return NSFont(name: "Menlo-Regular", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+    private var glassRowHeight: CGFloat {
+        let font = glassListFont
+        let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        return max((23 * glassListScale).rounded(), lineHeight + 4)
+    }
     private struct ImportBatch: Sendable {
-        let entries: [QueueEntry]
+        var entries: [QueueEntry]
         var skipped: Int = 0
     }
 
@@ -104,6 +117,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         table.headerView = columnHeader
         scroll.documentView = table
         scroll.hasVerticalScroller = true
+        originalScroller = scroll.verticalScroller
         scroll.borderType = .bezelBorder
         configure(add, key: "add", action: #selector(addFiles))
         configure(remove, key: "remove", action: #selector(removeSelection))
@@ -137,23 +151,26 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         window.contentView = content
         self.content = content
         nativeControls = footerRow
-        for view in [scroll, footerRow] {
+        let scrollRow = GlassNativeRow(controls: NSStackView(views: [scroll]), fillsHeight: true)
+        scrollRow.onScale = { [weak self] scale in self?.setGlassListScale(scale) }
+        nativeScroll = scrollRow
+        for view in [scrollRow, footerRow] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
-        let top = scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 14)
-        let leading = footerRow.leadingAnchor.constraint(equalTo: scroll.leadingAnchor)
-        let trailing = footerRow.trailingAnchor.constraint(equalTo: scroll.trailingAnchor)
+        let top = scrollRow.topAnchor.constraint(equalTo: content.topAnchor, constant: 14)
+        let leading = footerRow.leadingAnchor.constraint(equalTo: scrollRow.leadingAnchor)
+        let trailing = footerRow.trailingAnchor.constraint(equalTo: scrollRow.trailingAnchor)
         let bottom = footerRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
         playlistTop = top
         playlistFooterLeading = leading
         playlistFooterTrailing = trailing
         playlistFooterBottom = bottom
         nativeConstraints = [
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            scrollRow.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            scrollRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
             top,
-            scroll.bottomAnchor.constraint(equalTo: footerRow.topAnchor, constant: -12),
+            scrollRow.bottomAnchor.constraint(equalTo: footerRow.topAnchor, constant: -12),
             leading,
             trailing,
             bottom
@@ -173,10 +190,10 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     func applyPalette(_ palette: ThemePalette) {
         self.palette = palette
-        table.backgroundColor = modernView == nil ? palette.panel.appKit : .clear
+        table.backgroundColor = usesGlassList || modernView != nil ? .clear : palette.panel.appKit
         table.usesAlternatingRowBackgroundColors = false
         table.gridStyleMask = classicView == nil && modernView == nil ? .solidHorizontalGridLineMask : []
-        scroll.backgroundColor = palette.panel.appKit
+        scroll.backgroundColor = usesGlassList ? .clear : palette.panel.appKit
         table.gridColor = palette.foreground.appKit.withAlphaComponent(0.1)
         let selected = table.selectedRowIndexes
         table.reloadData()
@@ -188,6 +205,15 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         playlistFooterLeading?.constant = glass ? 15 : 0
         playlistFooterTrailing?.constant = glass ? -14 : 0
         playlistFooterBottom?.constant = glass ? -20 : -14
+        scroll.drawsBackground = !glass && modernView == nil
+        scroll.contentView.drawsBackground = scroll.drawsBackground
+        if glass {
+            scroll.scrollerStyle = .legacy
+            if scroll.verticalScroller !== tickScroller { scroll.verticalScroller = tickScroller }
+        } else {
+            if scroll.verticalScroller === tickScroller { scroll.verticalScroller = originalScroller }
+            scroll.scrollerStyle = NSScroller.preferredScrollerStyle
+        }
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = glass ? 12 : 0
         scroll.layer?.masksToBounds = glass
@@ -195,39 +221,98 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             scroll.borderType = glass ? .noBorder : .bezelBorder
             table.headerView = glass ? nil : columnHeader
         }
-        if #available(macOS 26, *), glass, glassControlPlate == nil, let nativeControls, let content {
-            glassControlPlate = GlassControlPlate(behind: nativeControls, in: content)
+        for button in [add, remove, clear] {
+            button.isBordered = !glass
+            button.imageScaling = glass ? .scaleNone : .scaleProportionallyDown
         }
-        glassControlPlate?.isHidden = !glass
         if let nativeControls, let window = window as? RetroAmpPanelWindow {
             window.placeNativeGlassRow(nativeControls, enabled: glass)
+            if let nativeScroll { window.placeNativeGlassRow(nativeScroll, enabled: glass) }
         }
         if glassAppearance != glass {
-            if !glass { setFooterControlFonts(scale: nil) }
             let selected = table.selectedRowIndexes
             glassAppearance = glass
-            if classicView == nil, modernView == nil { table.rowHeight = glass ? Self.glassRowHeight : 17 }
+            if !glass {
+                glassListScale = 1
+                setFooterControlFonts(scale: nil)
+            }
+            setListMetrics()
+            table.backgroundColor = usesGlassList || modernView != nil ? .clear : palette.panel.appKit
+            scroll.backgroundColor = usesGlassList ? .clear : palette.panel.appKit
             table.reloadData()
             table.selectRowIndexes(selected, byExtendingSelection: false)
+            updateFooterInk()
         }
+    }
+
+    private func setListMetrics() {
+        if classicView != nil {
+            table.rowHeight = 13
+            table.intercellSpacing = .zero
+        } else if usesGlassList {
+            table.rowHeight = glassRowHeight
+            table.intercellSpacing = NSSize(width: (3 * glassListScale).rounded(), height: (2 * glassListScale).rounded())
+        } else {
+            table.rowHeight = 17
+            table.intercellSpacing = NSSize(width: 3, height: 2)
+        }
+    }
+
+    private func setGlassListScale(_ scale: CGFloat) {
+        guard usesGlassList, scale != glassListScale else { return }
+        glassListScale = scale
+        let selected = table.selectedRowIndexes
+        let origin = scroll.contentView.bounds.origin
+        let previousHeight = table.rowHeight + table.intercellSpacing.height
+        setListMetrics()
+        table.reloadData()
+        table.selectRowIndexes(selected, byExtendingSelection: false)
+        let rowHeight = table.rowHeight + table.intercellSpacing.height
+        scroll.contentView.scroll(to: NSPoint(x: origin.x, y: origin.y * rowHeight / previousHeight))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     private func setFooterControlFonts(scale: CGFloat?) {
         setFooterIcons(false)
-        let size = scale.map { max(10, 12 * $0) } ?? 13
+        let size = scale.map { glassPointSize(12, scale: $0) } ?? 13
         let compact = size < 12
         for button in [add, remove, clear, files] as [NSButton] {
             button.controlSize = compact ? .mini : .regular
             button.font = .systemFont(ofSize: size, weight: scale == nil ? .regular : .medium)
+            button.symbolConfiguration = scale.map { .init(pointSize: glassPointSize(14, scale: $0, minimum: 11),
+                                                           weight: .medium) }
             button.cell?.lineBreakMode = compact ? .byTruncatingTail : .byClipping
             button.setContentCompressionResistancePriority(compact ? .defaultLow : .defaultHigh, for: .horizontal)
         }
         footer.setContentCompressionResistancePriority(scale == nil ? .defaultHigh : .required, for: .horizontal)
-        footer.font = .monospacedDigitSystemFont(ofSize: scale.map { max(10, 12 * $0) } ?? 12, weight: .regular)
+        footer.font = .monospacedDigitSystemFont(ofSize: scale.map { glassPointSize(12, scale: $0) } ?? 12, weight: .regular)
         let spacing = scale.map { max(3, 6 * $0) } ?? 8
         nativeControls?.controls.spacing = spacing
+        updateFooterInk()
         footerTextWidth = [add, remove, clear, files].reduce(5 * spacing) { $0 + $1.intrinsicContentSize.width }
         measuredAddTitleWidth = addTitleWidth
+    }
+
+    private func updateFooterInk() {
+        for button in [add, remove, clear] {
+            let font = button.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+            var attributes: [NSAttributedString.Key: Any] = [.font: font]
+            if glassAppearance && button.isEnabled { attributes[.foregroundColor] = NSColor.white }
+            let title = NSAttributedString(string: button.title, attributes: attributes)
+            if button.attributedTitle != title { button.attributedTitle = title }
+        }
+        if let heading = files.item(at: 0) {
+            if glassAppearance {
+                let font = files.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+                let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+                let title = NSAttributedString(string: heading.title, attributes: attributes)
+                if heading.attributedTitle != title { heading.attributedTitle = title }
+            } else if heading.attributedTitle != nil {
+                heading.attributedTitle = nil
+            }
+        }
+        files.contentTintColor = glassAppearance ? .white : nil
+        footer.textColor = glassAppearance ? .white : .secondaryLabelColor
     }
 
     private var addTitleWidth: CGFloat {
@@ -252,7 +337,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     }
 
     func applySkin(_ theme: ThemeManifest?) -> PanelArtwork? {
-        guard let content, let nativeControls, theme?.id != skinID else { return nil }
+        guard let content, let nativeControls, let nativeScroll, theme?.id != skinID else { return nil }
         skinID = theme?.id
         let classic = theme?.classicBitmaps.flatMap { $0["PLEDIT.BMP"] }
             .flatMap { ClassicPlaylistView(bitmap: $0, scroll: scroll) }
@@ -270,9 +355,10 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         modernView = modern
         nativeControls.isHidden = classic != nil || modern != nil
         nativeControls.controls.isHidden = nativeControls.isHidden
+        nativeScroll.isHidden = nativeControls.isHidden
+        nativeScroll.controls.isHidden = nativeControls.isHidden
         table.headerView = nativeControls.isHidden ? nil : columnHeader
-        table.rowHeight = classic == nil ? (glassAppearance && modern == nil ? Self.glassRowHeight : 17) : 13
-        table.intercellSpacing = classic == nil ? NSSize(width: 3, height: 2) : .zero
+        setListMetrics()
         scroll.hasVerticalScroller = classic == nil
         scroll.borderType = nativeControls.isHidden ? .noBorder : .bezelBorder
         scroll.drawsBackground = modern == nil
@@ -297,7 +383,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             modern.onAction = { [weak self] action, anchor in self?.performModern(action, from: anchor) }
         } else {
             scroll.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(scroll, positioned: .below, relativeTo: nativeControls)
+            nativeScroll.controls.addArrangedSubview(scroll)
             NSLayoutConstraint.activate(nativeConstraints)
         }
 
@@ -454,7 +540,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     }
 
     private func reloadRows(keeping selection: Set<UUID>) {
-        groups = PlaylistGroups.indices(for: entries.map(\.url)) { self.metadata[$0].album }
+        groups = PlaylistGroups.indices(for: entries, url: \.url) { self.metadata.tags(for: $0).album }
         table.reloadData()
         table.selectRowIndexes(IndexSet(entries.indices.filter { selection.contains(entries[$0].id) }),
                                byExtendingSelection: false)
@@ -494,7 +580,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     }
 
     private func showMetadata(for entry: QueueEntry, at point: CGPoint, row: Int) {
-        let tags = metadata[entry.url]
+        let tags = metadata.tags(for: entry)
         let title = tags.title ?? entry.title ?? entry.url.deletingPathExtension().lastPathComponent
         var values = tags.details
         values["title"] = title
@@ -574,6 +660,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
         add.isEnabled = !cancelling
         clear.isEnabled = !entries.isEmpty || importing
+        updateFooterInk()
         files.itemArray.first { $0.action == #selector(importPlaylist) }?.isEnabled = !importing
         classicView?.setImportState(importing: importing, cancelling: cancelling)
     }
@@ -582,7 +669,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let entry = entries[row]
-        let tags = metadata[entry.url]
+        let tags = metadata.tags(for: entry)
         let active = entry.id == activeID
         let name = tags.title ?? entry.title ?? entry.url.deletingPathExtension().lastPathComponent
         let title = entry.isUnavailable ? String(format: localized("playlist.unavailable"), name) : name
@@ -590,16 +677,18 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let font: NSFont
         if classicView != nil {
             font = palette.playlistFontName.flatMap { NSFont(name: $0, size: 9) } ?? .systemFont(ofSize: 9)
-        } else if glassAppearance {
-            font = NSFont(name: "Menlo-Regular", size: 17) ?? .monospacedSystemFont(ofSize: 17, weight: .regular)
+        } else if usesGlassList {
+            font = glassListFont
         } else {
             font = .systemFont(ofSize: NSFont.systemFontSize)
         }
         let skinColors = modernView?.playlistColors
         let baseInk = (skinColors?.text ?? palette.foreground).appKit
         let currentInk = (skinColors?.current ?? (classicView != nil ? palette.playing : palette.foreground)).appKit
-        let (artistInk, albumInk) = playlistTagInks(for: baseInk)
-        let titleInk = entry.isUnavailable ? NSColor.secondaryLabelColor : (active ? currentInk : baseInk)
+        let trackInk = active ? currentInk : baseInk
+        let (artistInk, albumInk) = classicView != nil ? (trackInk, trackInk) : playlistTagInks(for: baseInk)
+        let separatorInk = classicView != nil ? trackInk : baseInk.withAlphaComponent(0.64)
+        let titleInk = entry.isUnavailable && classicView == nil ? NSColor.secondaryLabelColor : trackInk
         let line = NSMutableAttributedString()
         func append(_ value: String, ink: NSColor) {
             line.append(NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: ink]))
@@ -607,29 +696,41 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         var accessible: [String] = []
         if let artist = tags.artist {
             append(artist, ink: artistInk)
-            append(" — ", ink: baseInk.withAlphaComponent(0.64))
+            append(" — ", ink: separatorInk)
             accessible.append(String(format: localized("playlist.artistValue"), artist))
         }
         if let album = tags.album {
             append(album, ink: albumInk)
-            append(" — ", ink: baseInk.withAlphaComponent(0.64))
+            append(" — ", ink: separatorInk)
             accessible.append(String(format: localized("playlist.albumValue"), album))
         }
         append(title, ink: titleInk)
         accessible.append(active ? String(format: localized("playlist.current"), title) : title)
         if active { accessible.append(localized(playbackIndicator.rawValue)) }
-        let label = NSTextField(labelWithAttributedString: line)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        line.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: line.length))
+        let label: NSView
+        let centeredLine = usesGlassList || classicView != nil
+        if centeredLine {
+            label = CenteredPlaylistLine(text: line, font: font)
+        } else {
+            let field = NSTextField(labelWithAttributedString: line)
+            field.cell?.usesSingleLineMode = true
+            field.cell?.isScrollable = false
+            field.lineBreakMode = .byTruncatingTail
+            field.maximumNumberOfLines = 1
+            field.allowsExpansionToolTips = false
+            label = field
+        }
         label.setAccessibilityIdentifier("playlist.track")
         label.setAccessibilityLabel(accessible.joined(separator: ", "))
-        label.lineBreakMode = .byTruncatingMiddle
-        label.maximumNumberOfLines = 1
-        label.allowsExpansionToolTips = false
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.translatesAutoresizingMaskIntoConstraints = false
         let cell = NSView()
         cell.clipsToBounds = true
         cell.addSubview(label)
-        let scrollbarGutter = modernView != nil && scroll.scrollerStyle == .overlay
+        let scrollbarGutter = (usesGlassList || modernView != nil) && scroll.scrollerStyle == .overlay
             ? NSScroller.scrollerWidth(for: scroll.verticalScroller?.controlSize ?? .regular, scrollerStyle: .overlay)
             : 0
         let leading = if active {
@@ -639,10 +740,16 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leading, constant: 4),
-            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4 - scrollbarGutter),
-            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4 - scrollbarGutter)
         ])
-        if glassAppearance { (window as? RetroAmpPanelWindow)?.refreshGlassRendering() }
+        if centeredLine {
+            NSLayoutConstraint.activate([
+                label.topAnchor.constraint(equalTo: cell.topAnchor),
+                label.bottomAnchor.constraint(equalTo: cell.bottomAnchor)
+            ])
+        } else {
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
+        }
         return cell
     }
 
@@ -650,7 +757,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let indicator = NSImageView()
         indicator.image = NSImage(systemSymbolName: playbackIndicator.symbol, accessibilityDescription: nil)
         indicator.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: pointSize * 0.8, weight: .semibold)
-        indicator.imageScaling = .scaleProportionallyDown
+        indicator.imageScaling = usesGlassList ? .scaleNone : .scaleProportionallyDown
         indicator.contentTintColor = color
         indicator.setAccessibilityElement(false)
         indicator.translatesAutoresizingMaskIntoConstraints = false
@@ -669,7 +776,8 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             (classicView == nil ? nil : (palette.playlistSelection ?? palette.accent).appKit)
         let group = groups.indices.contains(row) ? groups[row] : 0
         let beginsGroup = row > 0 && groups.indices.contains(row) && group != groups[row - 1]
-        return PlaylistGroupRow(group: group, beginsGroup: beginsGroup, selection: selection)
+        return PlaylistGroupRow(group: classicView == nil ? group : nil, beginsGroup: beginsGroup,
+                                selection: selection, glass: usesGlassList)
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -684,7 +792,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
         guard let window, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio]
+        panel.allowedContentTypes = [.audio, Self.cueType]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.beginSheetModal(for: window) { [weak self] response in
@@ -696,7 +804,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         guard importTask == nil, let window, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.m3uPlaylist, UTType(filenameExtension: "m3u8") ?? .plainText,
-                                     UTType(filenameExtension: "pls") ?? .plainText]
+                                     UTType(filenameExtension: "pls") ?? .plainText, Self.cueType]
         let encoding = NSPopUpButton()
         encoding.addItems(withTitles: ["UTF-8", "UTF-8 / Windows-1251", "UTF-8 / Windows-1252"])
         encoding.setAccessibilityLabel(localized("playlist.encoding"))
@@ -713,30 +821,41 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
     }
 
+    nonisolated static let cueType = UTType(importedAs: "local.retroamp.cue", conformingTo: .plainText)
+
     private func readPlaylist(_ url: URL, legacy: String.Encoding?) {
-        guard importTask == nil else { return }
-        let format = PlaylistFile.Format(rawValue: url.pathExtension.lowercased())
-        guard let format else {
+        guard let format = PlaylistFile.Format(rawValue: url.pathExtension.lowercased()) else {
             showError("playlist.readError")
             return
         }
         runImport(failure: "playlist.readError") {
-            let access = LocalFileAccess(selectedURL: url)
-            let records = try withExtendedLifetime(access) {
-                try Task.checkCancellation()
-                let file = try FileHandle(forReadingFrom: access.url)
-                defer { try? file.close() }
-                let data = try file.read(upToCount: PlaylistFile.maxBytes + 1) ?? Data()
-                return try PlaylistFile.parse(data, from: access.url, format: format, legacyEncoding: legacy)
-            }
-            let entries = try records.compactMap { record -> QueueEntry? in
-                try Task.checkCancellation()
-                guard let fileURL = record.url else { return nil }
-                return selectedAudioFile(fileURL, title: record.title, duration: record.duration,
-                                         isUnavailable: !FileManager.default.isReadableFile(atPath: fileURL.path))
-            }
-            return ImportBatch(entries: entries, skipped: records.count - entries.count)
+            try Self.readPlaylistFile(url, format: format, legacy: legacy)
         }
+    }
+
+    nonisolated private static func readPlaylistFile(_ url: URL, format: PlaylistFile.Format,
+                                                     legacy: String.Encoding?) throws -> ImportBatch {
+        let access = LocalFileAccess(selectedURL: url)
+        let records = try withExtendedLifetime(access) {
+            try Task.checkCancellation()
+            let file = try FileHandle(forReadingFrom: access.url)
+            defer { try? file.close() }
+            let data = try file.read(upToCount: PlaylistFile.maxBytes + 1) ?? Data()
+            return try PlaylistFile.parse(data, from: access.url, format: format, legacyEncoding: legacy)
+        }
+        var sources: [URL: QueueEntry] = [:]
+        let entries = try records.compactMap { record -> QueueEntry? in
+            try Task.checkCancellation()
+            guard let url = record.url else { return nil }
+            if format == .cue, !Self.isAudio(url) { return nil }
+            let readable = FileManager.default.isReadableFile(atPath: url.path)
+            let source = sources[url] ?? selectedAudioFile(url, isUnavailable: !readable)
+            sources[url] = source
+            return QueueEntry(url: url, title: record.title, duration: record.duration, cueTrack: record.cueTrack,
+                              isUnavailable: source.isUnavailable,
+                              bookmark: source.bookmark, bookmarkHasSecurityScope: source.bookmarkHasSecurityScope)
+        }
+        return ImportBatch(entries: entries, skipped: records.count - entries.count)
     }
 
     @objc private func exportM3U8() { exportPlaylist(as: .m3u8) }
@@ -744,6 +863,10 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     private func exportPlaylist(as format: PlaylistFile.Format) {
         guard let window else { return }
+        guard !player.state.entries.contains(where: { $0.cueTrack != nil }) else {
+            showError("playlist.cueExport")
+            return
+        }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = applicationName + "." + format.rawValue
         if let type = UTType(filenameExtension: format.rawValue) {
@@ -784,9 +907,17 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         panel.allowedContentTypes = [.audio]
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            let replacement = selectedAudioFile(url, id: entry.id, title: entry.title)
-            self.player.perform {
-                $0.relink(replacement)
+            let source = selectedAudioFile(url)
+            self.player.perform { state in
+                let related = entry.cueTrack == nil ? [entry] : state.entries.filter {
+                    $0.cueTrack != nil && $0.url == entry.url
+                }
+                for item in related {
+                    let replacement = QueueEntry(id: item.id, url: url, title: item.title,
+                                                 duration: item.cueTrack?.duration, cueTrack: item.cueTrack,
+                                                 bookmark: source.bookmark, bookmarkHasSecurityScope: source.bookmarkHasSecurityScope)
+                    state.relink(replacement)
+                }
                 return []
             }
         }
@@ -813,23 +944,33 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         player.perform { $0.open(id, autoplay: true) }
     }
 
-    private func importFiles(_ urls: [URL]) {
-        runImport(failure: "importError", empty: "noAudioFiles") {
-            let entries = try urls.flatMap { url in
+    func importFiles(_ urls: [URL], opening autoplay: Bool? = nil) {
+        let cues = urls.filter { $0.pathExtension.lowercased() == "cue" }
+        let failure = !cues.isEmpty && cues.count == urls.count ? "playlist.readError" : "importError"
+        runImport(failure: failure, empty: "noAudioFiles", opening: autoplay) {
+            var batch = ImportBatch(entries: [])
+            for url in urls {
                 try Task.checkCancellation()
-                let access = LocalFileAccess(selectedURL: url)
-                return try withExtendedLifetime(access) {
-                    try Self.audioFiles(in: [access.url]).map { file in
-                        try Task.checkCancellation()
-                        return selectedAudioFile(file)
+                if url.pathExtension.lowercased() == "cue" {
+                    let cue = try Self.readPlaylistFile(url, format: .cue, legacy: nil)
+                    batch.entries.append(contentsOf: cue.entries)
+                    batch.skipped += cue.skipped
+                } else {
+                    let access = LocalFileAccess(selectedURL: url)
+                    let entries = try withExtendedLifetime(access) {
+                        try Self.audioFiles(in: [access.url]).map { file in
+                            try Task.checkCancellation()
+                            return selectedAudioFile(file)
+                        }
                     }
+                    batch.entries.append(contentsOf: entries)
                 }
             }
-            return ImportBatch(entries: entries)
+            return batch
         }
     }
 
-    private func runImport(failure: String, empty: String? = nil,
+    private func runImport(failure: String, empty: String? = nil, opening: Bool? = nil,
                            work: @escaping @Sendable () throws -> ImportBatch) {
         guard importTask == nil else { return }
         let task = Task.detached(priority: .userInitiated, operation: work)
@@ -843,23 +984,29 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             guard !task.isCancelled else { return }
             switch result {
             case let .success(batch):
-                if !batch.entries.isEmpty {
-                    self.player.perform {
-                        $0.append(batch.entries)
-                        return []
-                    }
-                } else if let empty {
-                    self.showError(empty)
-                }
-                if batch.skipped > 0 {
-                    let details = String(format: localized("playlist.skipped"), batch.skipped)
-                    self.showError("playlist.unsupported", detail: details)
-                }
+                self.finishImport(batch, empty: empty, opening: opening)
             case .failure(is CancellationError):
                 return
             case .failure:
                 self.showError(failure)
             }
+        }
+    }
+
+    private func finishImport(_ batch: ImportBatch, empty: String?, opening: Bool?) {
+        if !batch.entries.isEmpty {
+            player.perform { state in
+                state.append(batch.entries)
+                if let opening, let first = batch.entries.first(where: { !$0.isUnavailable }) {
+                    return state.open(first.id, autoplay: opening)
+                }
+                return []
+            }
+        } else if let empty {
+            showError(empty)
+        }
+        if batch.skipped > 0 {
+            showError("playlist.unsupported", detail: String(format: localized("playlist.skipped"), batch.skipped))
         }
     }
 
@@ -1020,27 +1167,145 @@ private final class MetadataTooltipScrollView: NSScrollView {
     override func mouseExited(with event: NSEvent) { onExit?() }
 }
 
+private final class PlaylistScrollView: NSScrollView {
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        (verticalScroller as? PlaylistTickScroller)?.needsDisplay = true
+    }
+}
+
+private final class PlaylistTickScroller: NSScroller {
+    private let trackMarks = CAShapeLayer()
+    private let thumbMarks = CAShapeLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        let blue = NSColor(srgbRed: 0.44, green: 0.80, blue: 1, alpha: 1)
+        trackMarks.fillColor = blue.withAlphaComponent(0.37).cgColor
+        thumbMarks.fillColor = blue.cgColor
+        layer?.addSublayer(trackMarks)
+        layer?.addSublayer(thumbMarks)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { false }
+    override var wantsUpdateLayer: Bool { true }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        needsDisplay = true
+    }
+
+    override func updateLayer() {
+        let trackPath = CGMutablePath()
+        let thumbPath = CGMutablePath()
+        let slot = rect(for: .knobSlot).insetBy(dx: 0, dy: 3)
+        let thumb = rect(for: .knob)
+        if isEnabled, knobProportion > 0, knobProportion < 1, slot.height > 0, !thumb.isEmpty {
+            for y in stride(from: slot.minY + 0.5, through: slot.maxY - 0.5, by: 5.0) {
+                let active = y >= thumb.minY && y <= thumb.maxY
+                let width: CGFloat = active ? 7 : 4
+                let mark = backingAlignedRect(NSRect(x: slot.midX - width / 2, y: y, width: width, height: 1),
+                                              options: .alignAllEdgesNearest)
+                (active ? thumbPath : trackPath).addRect(convertToLayer(mark))
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let bounds = layer?.bounds {
+            trackMarks.frame = bounds
+            thumbMarks.frame = bounds
+        }
+        trackMarks.path = trackPath
+        thumbMarks.path = thumbPath
+        CATransaction.commit()
+    }
+}
+
+private final class CenteredPlaylistLine: NSView {
+    private let line: CTLine
+    private let ellipsis: CTLine
+    private let opticalCenter: CGFloat
+
+    init(text: NSAttributedString, font: NSFont) {
+        let ink = NSMutableAttributedString(attributedString: text)
+        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let color = value as? NSColor {
+                ink.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),
+                                 value: color.cgColor, range: range)
+            }
+        }
+        line = CTLineCreateWithAttributedString(ink)
+        let titleAttributes = ink.length > 0 ? ink.attributes(at: ink.length - 1, effectiveRange: nil) : [.font: font]
+        ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: titleAttributes))
+        // Use the same optical baseline for every row, including names with descenders.
+        let sample = CTLineCreateWithAttributedString(NSAttributedString(string: "Hg", attributes: [.font: font]))
+        opticalCenter = CTLineGetBoundsWithOptions(sample, .useGlyphPathBounds).midY
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 0, let context = NSGraphicsContext.current?.cgContext else { return }
+        let visible: CTLine
+        if CTLineGetTypographicBounds(line, nil, nil, nil) > bounds.width {
+            guard let truncated = CTLineCreateTruncatedLine(line, bounds.width, .end, ellipsis) else { return }
+            visible = truncated
+        } else {
+            visible = line
+        }
+        context.saveGState()
+        context.clip(to: bounds)
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: bounds.minX, y: bounds.midY - opticalCenter)
+        CTLineDraw(visible, context)
+        context.restoreGState()
+    }
+}
+
 private final class PlaylistGroupRow: NSTableRowView {
-    private let tint: NSColor
+    private let tint: NSColor?
     private let beginsGroup: Bool
     private let selectionColor: NSColor?
+    private let glass: Bool
 
-    init(group: Int, beginsGroup: Bool, selection: NSColor?) {
-        tint = group.isMultiple(of: 2)
-            ? NSColor(srgbRed: 0.29, green: 0.59, blue: 0.84, alpha: 1)
-            : NSColor(srgbRed: 0.65, green: 0.42, blue: 0.81, alpha: 1)
+    init(group: Int?, beginsGroup: Bool, selection: NSColor?, glass: Bool) {
+        tint = group.map { group in
+            if group.isMultiple(of: 2) {
+                return NSColor(srgbRed: 0.29, green: 0.59, blue: 0.84, alpha: 1)
+            }
+            if glass {
+                return NSColor(srgbRed: 0.09, green: 0.32, blue: 0.55, alpha: 1)
+            }
+            return NSColor(srgbRed: 0.65, green: 0.42, blue: 0.81, alpha: 1)
+        }
         self.beginsGroup = beginsGroup
         selectionColor = selection
+        self.glass = glass
         super.init(frame: .zero)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func drawBackground(in dirtyRect: NSRect) {
-        super.drawBackground(in: dirtyRect)
-        tint.withAlphaComponent(0.14).setFill()
+        guard let tint else { return }
+        if !glass { super.drawBackground(in: dirtyRect) }
+        tint.withAlphaComponent(glass ? 0.22 : 0.14).setFill()
         dirtyRect.intersection(bounds).fill()
-        if beginsGroup {
+
+        if beginsGroup && !glass {
             tint.withAlphaComponent(0.68).setFill()
             let y = isFlipped ? bounds.minY : bounds.maxY - 1
             CGRect(x: bounds.minX, y: y, width: bounds.width, height: 1).intersection(dirtyRect).fill()
@@ -1048,6 +1313,15 @@ private final class PlaylistGroupRow: NSTableRowView {
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
+        if glass {
+            let pill = bounds.insetBy(dx: 7, dy: 1)
+            let radius = min(pill.height / 2, 9)
+            let color = isEmphasized ? NSColor.controlAccentColor.withAlphaComponent(0.44)
+                : NSColor.white.withAlphaComponent(0.16)
+            color.setFill()
+            NSBezierPath(roundedRect: pill, xRadius: radius, yRadius: radius).fill()
+            return
+        }
         guard let selectionColor else {
             super.drawSelection(in: dirtyRect)
             return

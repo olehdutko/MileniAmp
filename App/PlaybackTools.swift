@@ -1,4 +1,5 @@
 import AppKit
+import AudioKit
 import AVFoundation
 import AudioToolbox
 import PlayerDomain
@@ -22,16 +23,24 @@ final class MiniPlayer: NSWindowController {
     private let player: PlayerController
     private let metadata: TrackMetadataIndex
     private let album = NSTextField(labelWithString: "")
+    private var metadataInks: (artist: NSColor, album: NSColor)
     private let track = NSTextField(labelWithString: "")
     private let play = NSButton()
     private let previous = NSButton()
     private let next = NSButton()
+    private let seek = GlassSlider()
+    private let spectrum = VisualizationView()
+    private static let spectrumHeight = (VisualizationView.glassHeight * PanelScaling.glassDefault / 2).rounded()
+    private static let compactHeight: CGFloat = 76
+    private static let transportHeight: CGFloat = 18
     var onShowFullPlayer: (() -> Void)?
 
-    init(player: PlayerController, metadata: TrackMetadataIndex, albumInk: NSColor) {
+    init(player: PlayerController, metadata: TrackMetadataIndex, metadataInks: (artist: NSColor, album: NSColor),
+         visualizationMode: VisualizationMode, colors: [ThemeColor]) {
         self.player = player
         self.metadata = metadata
-        let panel = RetroAmpPanelWindow(contentRect: CGRect(x: 0, y: 0, width: 248, height: 56),
+        self.metadataInks = metadataInks
+        let panel = RetroAmpPanelWindow(contentRect: CGRect(x: 0, y: 0, width: 248, height: Self.compactHeight),
                                        styleMask: .borderless, backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = localized("mini.title")
@@ -55,7 +64,6 @@ final class MiniPlayer: NSWindowController {
         album.lineBreakMode = .byTruncatingTail
         album.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         album.setAccessibilityIdentifier("mini.album")
-        album.textColor = albumInk
         track.font = NSFont(name: "Menlo-Bold", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .semibold)
         track.textColor = ThemePalette.glass.foreground.appKit
         track.alignment = .center
@@ -68,11 +76,27 @@ final class MiniPlayer: NSWindowController {
         let controls = NSStackView(views: [previous, play, next])
         controls.spacing = 4
         controls.alignment = .centerY
-        let layout = NSStackView(views: [album, track, controls])
+        seek.usesGlass = true
+        seek.controlSize = .small
+        seek.isContinuous = false
+        seek.target = self
+        seek.action = #selector(seekPlayback)
+        seek.toolTip = localized("position")
+        seek.setAccessibilityLabel(localized("position"))
+        seek.setAccessibilityIdentifier("mini.seek")
+        let timeline = NSStackView(views: [seek])
+        seek.rippleHost = timeline
+        spectrum.setAccessibilityIdentifier("mini.visualizer")
+
+        let transport = NSStackView(views: [controls, NSView(), spectrum])
+        transport.alignment = .centerY
+        transport.spacing = 8
+        let layout = NSStackView(views: [album, track, transport, timeline])
         layout.orientation = .vertical
         layout.alignment = .centerX
         layout.spacing = 1
         layout.setCustomSpacing(3, after: track)
+        layout.setCustomSpacing(4, after: transport)
         layout.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(layout)
         NSLayoutConstraint.activate([
@@ -80,8 +104,15 @@ final class MiniPlayer: NSWindowController {
             layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -17),
             layout.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             album.widthAnchor.constraint(equalTo: layout.widthAnchor),
-            track.widthAnchor.constraint(equalTo: layout.widthAnchor)
+            track.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            timeline.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            transport.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            spectrum.widthAnchor.constraint(equalToConstant: 100),
+            spectrum.heightAnchor.constraint(equalToConstant: Self.spectrumHeight)
         ])
+        spectrum.colors = colors
+        spectrum.isHidden = true
+        setVisualizationMode(visualizationMode)
         refresh()
     }
 
@@ -92,7 +123,7 @@ final class MiniPlayer: NSWindowController {
         button.imagePosition = .imageOnly
         button.isBordered = false
         button.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        button.heightAnchor.constraint(equalToConstant: Self.transportHeight).isActive = true
         button.contentTintColor = ThemePalette.glass.foreground.appKit
         button.toolTip = localized(label)
         button.setAccessibilityLabel(localized(label))
@@ -104,9 +135,22 @@ final class MiniPlayer: NSWindowController {
     func refresh() {
         let state = player.state
         let label = localized(state.phase == .playing ? "pause" : "play")
-        let albumName = state.active.flatMap { metadata[$0.url].album }
-        album.stringValue = albumName ?? ""
-        album.isHidden = albumName == nil
+        let tags = state.active.map { metadata.tags(for: $0) }
+        let artistAndAlbum = [tags?.artist, tags?.album].compactMap { $0 }.joined(separator: ": ")
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        let heading = NSMutableAttributedString(string: artistAndAlbum, attributes: [
+            .font: album.font ?? .monospacedSystemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: metadataInks.album,
+            .paragraphStyle: paragraph
+        ])
+        if let artist = tags?.artist {
+            heading.addAttribute(.foregroundColor, value: metadataInks.artist,
+                                 range: NSRange(location: 0, length: artist.utf16.count))
+        }
+        if album.attributedStringValue != heading { album.attributedStringValue = heading }
+        album.isHidden = artistAndAlbum.isEmpty
         track.stringValue = state.active.map { metadata.playerTitle(for: $0) ?? "—" } ?? localized("noTrack")
         play.image = NSImage(systemSymbolName: state.phase == .playing ? "pause.fill" : "play.fill", accessibilityDescription: nil)
         play.setAccessibilityLabel(label)
@@ -114,9 +158,31 @@ final class MiniPlayer: NSWindowController {
         play.isEnabled = !state.entries.isEmpty || state.active != nil
         previous.isEnabled = play.isEnabled
         next.isEnabled = play.isEnabled
+        seek.isEnabled = state.active?.duration != nil && state.phase != .failed && state.phase != .loading
+        seek.maxValue = state.active?.duration ?? 1
+        if !seek.isTrackingPointer { seek.doubleValue = state.position }
     }
 
-    func setAlbumInk(_ color: NSColor) { album.textColor = color }
+    func setMetadataInks(_ inks: (artist: NSColor, album: NSColor)) { metadataInks = inks }
+
+    func setVisualizationMode(_ mode: VisualizationMode) {
+        let wasHidden = spectrum.isHidden
+        spectrum.mode = mode
+        guard wasHidden != spectrum.isHidden, let window else { return }
+        let height = Self.compactHeight + (spectrum.isHidden ? 0 : max(0, Self.spectrumHeight - Self.transportHeight))
+        let frame = NSRect(x: window.frame.minX, y: window.frame.maxY - height, width: window.frame.width, height: height)
+        let fitted = window.screen.map { WindowDocking.fit(frame, within: $0.visibleFrame) } ?? frame
+        window.setFrame(fitted, display: window.isVisible)
+    }
+
+    func setSpectrumColors(_ colors: [ThemeColor]) { spectrum.colors = colors }
+    func displaySpectrum(_ frame: [Float]?) { spectrum.display(frame) }
+    func clearSpectrum() { spectrum.clear() }
+
+    @objc private func seekPlayback() {
+        seek.showRippleDuringDrag()
+        player.perform { $0.seek(seek.doubleValue) }
+    }
 
     @objc private func goBack() { player.perform { $0.previous() } }
     @objc private func goNext() { player.perform { $0.next() } }
@@ -130,7 +196,7 @@ private final class MiniPlayerContentView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard var target = super.hitTest(point) else { return nil }
         while target !== self {
-            if target is NSButton { return target }
+            if target is NSButton || target is NSSlider { return target }
             guard let parent = target.superview else { break }
             target = parent
         }
@@ -166,6 +232,7 @@ final class TrackMetadataIndex {
             lhs.entry.url == rhs.entry.url && lhs.entry.bookmark == rhs.entry.bookmark
                 && lhs.entry.bookmarkHasSecurityScope == rhs.entry.bookmarkHasSecurityScope
                 && lhs.entry.requiresBookmark == rhs.entry.requiresBookmark
+                && lhs.entry.cueFolderAccess == rhs.entry.cueFolderAccess
         }
     }
 
@@ -177,7 +244,38 @@ final class TrackMetadataIndex {
 
     subscript(url: URL) -> TrackMetadata { loaded[url] ?? TrackMetadata() }
 
+    func tags(for entry: QueueEntry) -> TrackMetadata {
+        var tags = self[entry.url]
+        if let cue = entry.cueTrack {
+            tags.title = entry.title
+            tags.artist = cue.performer ?? tags.artist
+            tags.album = cue.album ?? tags.album
+            tags.details["genre"] = cue.genre ?? tags.details["genre"]
+            tags.details["track number"] = String(cue.index)
+            tags.details["duration"] = nil
+            tags.details["approximate duration in seconds"] = nil
+        }
+        return tags
+    }
+
+    func genrePreset(for entry: QueueEntry, in queue: [QueueEntry]) -> GenreEQPreset? {
+        let activeTags = tags(for: entry)
+        let activeFolder = entry.url.deletingLastPathComponent()
+        let activeArtist = activeTags.details["album artist"] ?? activeTags.artist
+        for candidate in queue {
+            let tags = tags(for: candidate)
+            guard tags.album == activeTags.album else { continue }
+            let sameFolder = candidate.url.deletingLastPathComponent() == activeFolder
+            let artist = tags.details["album artist"] ?? tags.artist
+            let sameTaggedAlbum = activeTags.album != nil && activeArtist != nil && activeArtist == artist
+            guard sameFolder || sameTaggedAlbum else { continue }
+            if let preset = tags.details["genre"].flatMap(GenreEQPreset.matching) { return preset }
+        }
+        return activeTags.details["genre"].flatMap(GenreEQPreset.matching)
+    }
+
     func playerTitle(for entry: QueueEntry) -> String? {
+        if entry.cueTrack != nil { return entry.title ?? entry.url.deletingPathExtension().lastPathComponent }
         guard let tags = loaded[entry.url] else { return nil }
         return tags.title ?? entry.url.deletingPathExtension().lastPathComponent
     }
@@ -188,7 +286,8 @@ final class TrackMetadataIndex {
         for entry in entries {
             let url = entry.url
             if let existing = next[url] {
-                if existing.entry.bookmark == nil && entry.bookmark != nil { next[url] = Source(entry: entry) }
+                if existing.entry.bookmark == nil && existing.entry.cueFolderAccess == nil &&
+                    (entry.bookmark != nil || entry.cueFolderAccess != nil) { next[url] = Source(entry: entry) }
             } else {
                 order.append(url)
                 next[url] = Source(entry: entry)
@@ -408,7 +507,7 @@ final class QueueBrowser: NSWindowController, NSTableViewDataSource, NSTableView
 
     private func filter() {
         let selected = results.indices.contains(table.selectedRow) ? results[table.selectedRow].id : nil
-        results = contents.filter { $0.matchesSearch(search.stringValue, metadata: metadata[$0.url].searchFields) }
+        results = contents.filter { $0.matchesSearch(search.stringValue, metadata: metadata.tags(for: $0).searchFields) }
         table.reloadData()
         if let row = results.firstIndex(where: { $0.id == selected }) ?? results.indices.first {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -438,7 +537,7 @@ final class QueueBrowser: NSWindowController, NSTableViewDataSource, NSTableView
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let entry = results[row]
-        let label = NSTextField(labelWithString: metadata[entry.url].title ?? entry.title ?? entry.url.deletingPathExtension().lastPathComponent)
+        let label = NSTextField(labelWithString: metadata.tags(for: entry).title ?? entry.title ?? entry.url.deletingPathExtension().lastPathComponent)
         label.lineBreakMode = .byTruncatingTail
         return label
     }

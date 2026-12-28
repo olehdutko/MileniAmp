@@ -82,6 +82,7 @@
 "eq.showDrawer" = "Відкрити панель еквалайзера";
 "eq.hideDrawer" = "Сховати панель еквалайзера";
 "eq.enabled" = "Увімкнути EQ";
+"eq.disable" = "Вимкнути EQ";
 "eq.preset" = "Пресет";
 "eq.edited" = "Поточні параметри";
 "eq.flat" = "Рівний";
@@ -198,3 +199,16 @@
 "about.viewRelease" = "Відкрити релізи GitHub";
 "about.ukraineMessage" = "Війна Росії проти України змусила родини залишити домівки. Цивільні потребують термінової допомоги. Якщо маєте змогу, зробіть внесок до Stand by Ukraine, щоб підтримати гуманітарну допомогу.";
 "about.donate" = "Зробити внесок у Stand by Ukraine";
+"playlist.cueExport" = "M3U8 і PLS не зберігають межі треків CUE. Для цих треків скористайтеся оригінальним CUE-файлом.";
+"eq.autoGenre" = "Автоматичний EQ за жанром альбому";
+"eq.genre.classical" = "Класика";
+"eq.genre.jazz" = "Джаз";
+"eq.genre.rock" = "Рок";
+"eq.genre.metal" = "Метал";
+"eq.genre.pop" = "Поп";
+"eq.genre.electronic" = "Електроніка";
+"eq.genre.hipHop" = "Хіп-хоп";
+"eq.genre.reggae" = "Регі";
+"eq.genre.acoustic" = "Акустика";
+"player.tooltip.playlist" = "Показати або сховати плейлист";
+"player.tooltip.equalizer" = "Показати або сховати еквалайзер";

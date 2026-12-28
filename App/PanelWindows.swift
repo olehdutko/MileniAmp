@@ -21,6 +21,55 @@ final class RetroAmpPanelWindow: NSWindow {
         isMovingGlassGroup ? frameRect : super.constrainFrameRect(frameRect, to: screen)
     }
 
+    private var glassBadge: NSWindow?
+    var hasGlassBadge: Bool { glassBadge != nil }
+
+    static func glassBadgeSide(at scale: CGFloat) -> CGFloat {
+        (64 * scale / PanelScaling.glassDefault).rounded()
+    }
+
+    static func glassBadgeFrame(for panel: CGRect, at scale: CGFloat) -> CGRect {
+        let side = glassBadgeSide(at: scale)
+        let inset = GlassPanelShell.outlineInset
+        let outlineHeight = panel.height / scale - 2 * inset
+        let notchY = panel.maxY - (inset + GlassPanelShell.notchDepth(outlineHeight: outlineHeight)) * scale
+        return CGRect(x: panel.midX - side / 2, y: notchY - side / 2, width: side, height: side)
+    }
+
+    func setGlassBadge(_ image: NSImage?) {
+        guard let image else {
+            if let glassBadge {
+                if glassBadge.parent === self { removeChildWindow(glassBadge) }
+                glassBadge.orderOut(nil)
+                self.glassBadge = nil
+            }
+            return
+        }
+        guard glassBadge == nil else { return }
+        // Keep the artwork above the panel without extending its draggable or docking bounds.
+        let imageView = NSImageView(image: image)
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.setAccessibilityElement(false)
+        let badge = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        badge.isReleasedWhenClosed = false
+        badge.isOpaque = false
+        badge.backgroundColor = .clear
+        badge.hasShadow = false
+        badge.ignoresMouseEvents = true
+        badge.animationBehavior = .none
+        badge.collectionBehavior = [.ignoresCycle, .fullScreenAuxiliary]
+        badge.contentView = imageView
+        glassBadge = badge
+        updateGlassBadgeFrame()
+        addChildWindow(badge, ordered: .above)
+    }
+
+    func updateGlassBadgeFrame() {
+        guard let glassBadge, let view = contentView as? PanelZoomView else { return }
+        let rect = Self.glassBadgeFrame(for: frame, at: view.zoom)
+        if glassBadge.frame != rect { glassBadge.setFrame(rect, display: true) }
+    }
+
     func resizeUsing(_ event: NSEvent) {
         let zoomView = contentView as? PanelZoomView
         zoomView?.onResize?(event, resizeLocation(event, in: self))
@@ -449,7 +498,8 @@ final class PanelWindows: NSObject {
         })
         var scale = glassScale ?? defaultGlassScale
         for (root, screen) in screens {
-            let base = boundingFrame(docking.frames(from: root, sizes: baseSizes, topLeft: .zero))
+            let layout = docking.frames(from: root, sizes: baseSizes, topLeft: .zero)
+            let base = glassWindowBounds(layout, at: 1)
             scale = PanelScaling.fitted(scale, logicalSize: base.size, within: screen.size)
         }
 
@@ -464,13 +514,13 @@ final class PanelWindows: NSObject {
             let screen = screens[root] ?? visible
             let anchor = CGPoint(x: original.minX, y: original.maxY)
             var frames = docking.frames(from: root, sizes: sizes, topLeft: anchor)
-            var bounds = boundingFrame(frames)
+            var bounds = glassWindowBounds(frames, at: scale)
             if var playlist = sizes[.playlist], frames[.playlist] != nil {
                 playlist.width -= max(0, bounds.width - screen.width)
                 playlist.height -= max(0, bounds.height - screen.height)
                 sizes[.playlist] = playlist
                 frames = docking.frames(from: root, sizes: sizes, topLeft: anchor)
-                bounds = boundingFrame(frames)
+                bounds = glassWindowBounds(frames, at: scale)
             }
             let fitted = WindowDocking.fit(bounds, within: screen)
             for (panel, frame) in frames {
@@ -482,6 +532,14 @@ final class PanelWindows: NSObject {
             }
         }
         return true
+    }
+
+    private func glassWindowBounds(_ frames: [Panel: CGRect], at scale: CGFloat) -> CGRect {
+        let bounds = boundingFrame(frames)
+        guard let player = frames[.player], (windows[.player] as? RetroAmpPanelWindow)?.hasGlassBadge == true else { return bounds }
+        let top = RetroAmpPanelWindow.glassBadgeFrame(for: player, at: scale).maxY
+        return CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width,
+                      height: max(bounds.maxY, top) - bounds.minY)
     }
 
     private func boundingFrame(_ frames: [Panel: CGRect]) -> CGRect {
@@ -969,13 +1027,17 @@ private final class PanelZoomView: NSView {
     private let bottomEdge = PanelResizeHandle(direction: .vertical)
     private let shell = GlassPanelShell(frame: .zero)
     private let windowControls = NSStackView()
+    private lazy var windowControlsRow = GlassNativeRow(controls: windowControls, fillsHeight: true)
+    private var windowButtonWidths: [NSLayoutConstraint] = []
     private let allowsMinimize: Bool
     private var glassRedrawScheduled = false
     private var nativeRows: [GlassNativeRow] = []
     var glass = false {
         didSet {
             shell.isHidden = !glass
+            windowControlsRow.isHidden = !glass
             windowControls.isHidden = !glass
+            placeNativeRow(windowControlsRow, enabled: glass)
             handle.glassStyle = glass
             handle.isHidden = glass
             updatePlaylistEdges()
@@ -1027,7 +1089,7 @@ private final class PanelZoomView: NSView {
         addSubview(scaledCoordinates)
         scaledCoordinates.addSubview(shell)
         scaledCoordinates.addSubview(content)
-        scaledCoordinates.addSubview(windowControls)
+        scaledCoordinates.addSubview(windowControlsRow)
         rightEdge.setAccessibilityIdentifier("playlist.resize.width")
         bottomEdge.setAccessibilityIdentifier("playlist.resize.height")
         handle.setAccessibilityIdentifier("panel.resize.corner")
@@ -1039,22 +1101,34 @@ private final class PanelZoomView: NSView {
             ("minus", "classic.minimize", #selector(minimizeGlassWindow), "glass.minimize"),
             ("xmark", "classic.close", #selector(closeGlassWindow), "glass.close")
         ] where allowsMinimize || id != "glass.minimize" {
-            let button: NSButton = id == "glass.close" ? GlassCloseButton() : NSButton()
+            let button = GlassWindowButton()
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: localized(label))
             button.imagePosition = .imageOnly
             button.target = self
             button.action = action
             button.isBordered = false
-            button.contentTintColor = GlassCloseButton.normalColor
+            button.contentTintColor = GlassWindowButton.normalColor
             button.toolTip = localized(label)
             button.setAccessibilityLabel(localized(label))
             button.setAccessibilityIdentifier(id)
-            button.widthAnchor.constraint(equalToConstant: 25).isActive = true
+            let width = button.widthAnchor.constraint(equalToConstant: 25)
+            width.isActive = true
+            windowButtonWidths.append(width)
             windowControls.addArrangedSubview(button)
+        }
+        windowControlsRow.onScale = { [weak self] scale in
+            guard let self else { return }
+            self.windowControls.spacing = 2 * scale
+            for width in self.windowButtonWidths { width.constant = 24 * scale }
+            for button in self.windowControls.arrangedSubviews.compactMap({ $0 as? NSButton }) {
+                button.symbolConfiguration = .init(pointSize: glassPointSize(12, scale: scale, minimum: 8),
+                                                    weight: .medium)
+            }
         }
         windowControls.spacing = 2
         windowControls.alignment = .centerY
         shell.isHidden = true
+        windowControlsRow.isHidden = true
         windowControls.isHidden = true
         updateContentFrame()
     }
@@ -1157,6 +1231,7 @@ private final class PanelZoomView: NSView {
             guard let self else { return }
             self.glassRedrawScheduled = false
             guard self.glass, let window = self.window else { return }
+            (window as? RetroAmpPanelWindow)?.updateGlassBadgeFrame()
             for row in self.nativeRows { row.prepareLayout(for: self.zoom) }
             // Native controls can create their text and symbol layers during layout.
             self.layoutSubtreeIfNeeded()
@@ -1166,22 +1241,19 @@ private final class PanelZoomView: NSView {
             }
             // The wrapper scales logical points before they reach the display.
             let density = window.backingScaleFactor
-            self.applyRasterScale(density * self.zoom, nativeScale: density)
+            self.applyRasterScale(density * self.zoom)
         }
     }
 
-    private func applyRasterScale(_ scale: CGFloat, nativeScale: CGFloat? = nil) {
+    private func applyRasterScale(_ scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         updateRasterScale(scale, in: scaledCoordinates)
-        if let nativeScale {
-            for row in nativeRows { updateRasterScale(nativeScale, in: row.controls) }
-        }
     }
 
     private func updateRasterScale(_ scale: CGFloat, in view: NSView) {
-        if #available(macOS 26.0, *), view is GlassControlPlate { return }
+        if view is NSVisualEffectView { return }
         if let layer = view.layer, abs(layer.contentsScale - scale) > 0.001 {
             layer.contentsScale = scale
             view.needsDisplay = true
@@ -1210,11 +1282,19 @@ private final class PanelZoomView: NSView {
         content.frame = NSRect(origin: .zero, size: logicalSize)
         shell.frame = content.frame
         let controlsWidth: CGFloat = allowsMinimize ? 52 : 25
-        windowControls.frame = CGRect(x: max(0, logicalSize.width - 32 - controlsWidth),
+        windowControlsRow.frame = CGRect(x: max(0, logicalSize.width - 32 - controlsWidth),
                                       y: max(0, logicalSize.height - 25), width: controlsWidth, height: 21)
         content.needsLayout = true
         content.needsDisplay = true
     }
+}
+
+func glassPointSize(_ base: CGFloat, scale: CGFloat, minimum: CGFloat = 9) -> CGFloat {
+    max(minimum, (base * scale).rounded())
+}
+
+func glassUtilitySymbol(at scale: CGFloat) -> NSImage.SymbolConfiguration {
+    .init(pointSize: glassPointSize(14, scale: scale, minimum: 11), weight: .semibold)
 }
 
 @MainActor
@@ -1226,11 +1306,13 @@ final class GlassNativeRow: NSView {
     private lazy var overlayHeight = heightAnchor.constraint(equalToConstant: 24)
     private lazy var overlayWidth = widthAnchor.constraint(equalToConstant: 0)
     private let sizeToControls: Bool
+    private let fillsHeight: Bool
     private var appliedScale: CGFloat?
 
-    init(controls: NSStackView, sizeToControls: Bool = false) {
+    init(controls: NSStackView, sizeToControls: Bool = false, fillsHeight: Bool = false) {
         self.controls = controls
         self.sizeToControls = sizeToControls
+        self.fillsHeight = fillsHeight
         super.init(frame: .zero)
         moveControls(to: nil)
     }
@@ -1241,7 +1323,7 @@ final class GlassNativeRow: NSView {
         NSLayoutConstraint.deactivate(embeddedConstraints)
         embeddedConstraints = []
         controls.removeFromSuperview()
-        overlayHeight.isActive = surface != nil
+        overlayHeight.isActive = surface != nil && !fillsHeight
         overlayWidth.isActive = surface != nil && sizeToControls
         appliedScale = nil
         if let surface {
@@ -1268,9 +1350,11 @@ final class GlassNativeRow: NSView {
         guard appliedScale != scale else { return }
         appliedScale = scale
         onScale?(scale)
-        let size = controls.fittingSize
-        overlayHeight.constant = ceil(size.height / scale)
-        if sizeToControls { overlayWidth.constant = ceil(size.width / scale) }
+        if !fillsHeight || sizeToControls {
+            let size = controls.fittingSize
+            if !fillsHeight { overlayHeight.constant = ceil(size.height / scale) }
+            if sizeToControls { overlayWidth.constant = ceil(size.width / scale) }
+        }
     }
 
     func alignControls(in surface: NSView) {
@@ -1281,7 +1365,7 @@ final class GlassNativeRow: NSView {
 }
 
 @MainActor
-private final class GlassCloseButton: NSButton {
+private final class GlassWindowButton: NSButton {
     static let normalColor = NSColor(srgbRed: 0.71, green: 0.86, blue: 1, alpha: 1)
     private var area: NSTrackingArea?
 
@@ -1310,54 +1394,93 @@ private final class GlassCloseButton: NSButton {
     }
 }
 
-@available(macOS 26.0, *)
-@MainActor
-final class GlassControlPlate: NSView {
-    init(behind controls: NSView, in container: NSView) {
-        super.init(frame: .zero)
-        wantsLayer = true
-        clipsToBounds = true
-        layer?.masksToBounds = true
-        let glass = NSGlassEffectView(frame: bounds)
-        glass.cornerRadius = 11
-        glass.tintColor = NSColor(srgbRed: 0.20, green: 0.37, blue: 0.59, alpha: 0.22)
-        glass.autoresizingMask = [.width, .height]
-        addSubview(glass)
-        translatesAutoresizingMaskIntoConstraints = false
-        setAccessibilityElement(false)
-        container.addSubview(self, positioned: .below, relativeTo: controls)
-        NSLayoutConstraint.activate([
-            leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: -5),
-            trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: 5),
-            topAnchor.constraint(equalTo: controls.topAnchor, constant: -3),
-            bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: 3)
-        ])
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 @MainActor
 final class GlassPanelShell: NSView {
     enum Shape {
         case panel, chamfered
     }
 
-    var shape: Shape = .panel {
-        didSet { needsDisplay = true }
+    static let outlineInset: CGFloat = 0.75
+
+    static func notchDepth(outlineHeight: CGFloat) -> CGFloat {
+        min(10, max(0, outlineHeight) * 0.04)
     }
+
+    private let material = NSVisualEffectView()
+    private var materialSize: NSSize?
+    var shape: Shape = .panel {
+        didSet {
+            materialSize = nil
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        if #available(macOS 26, *) {
+            material.material = .hudWindow
+            material.blendingMode = .behindWindow
+            material.state = .active
+            addSubview(material)
+            // Draw the highlight above the material without putting an opaque fill over it.
+            let rim = GlassPanelRim(shell: self)
+            rim.frame = bounds
+            rim.autoresizingMask = [.width, .height]
+            addSubview(rim)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
+        super.setFrameSize(newSize)
+        if changed { needsLayout = true }
+    }
+
+    override func layout() {
+        super.layout()
+        guard material.superview != nil, materialSize != bounds.size else { return }
+        materialSize = bounds.size
+        material.frame = bounds
+        guard let outline = outline(), !bounds.isEmpty else {
+            material.isHidden = true
+            return
+        }
+        material.maskImage = NSImage(size: bounds.size, flipped: false) { _ in
+            NSColor.white.setFill()
+            outline.fill()
+            return true
+        }
+        material.isHidden = false
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
-        guard !rect.isEmpty else { return }
+        if material.superview == nil { drawSurface(translucent: false) }
+    }
+
+    fileprivate func drawSurface(translucent: Bool) {
+        guard let outline = outline() else { return }
+        let highlight = NSColor(srgbRed: 0.69, green: 0.83, blue: 0.96, alpha: translucent ? 0.28 : 0.92)
+        let center = NSColor(srgbRed: 0.08, green: 0.15, blue: 0.23, alpha: translucent ? 0.17 : 0.96)
+        let edge = NSColor(srgbRed: 0.25, green: 0.43, blue: 0.60, alpha: translucent ? 0.27 : 0.92)
+        NSGradient(colorsAndLocations: (edge, 0), (center, 0.42), (center, 0.72), (highlight, 1))?
+            .draw(in: outline, angle: 75)
+        outline.lineWidth = 1.4
+        NSColor(srgbRed: 0.80, green: 0.91, blue: 1, alpha: 0.64).setStroke()
+        outline.stroke()
+    }
+
+    private func outline() -> NSBezierPath? {
+        let rect = bounds.insetBy(dx: Self.outlineInset, dy: Self.outlineInset)
+        guard !rect.isEmpty else { return nil }
         let outline: NSBezierPath
         switch shape {
         case .panel:
-            guard rect.width > 224, rect.height > 145 else { return }
+            guard rect.width > 224, rect.height > 145 else { return nil }
             outline = panelOutline(in: rect)
         case .chamfered:
             let cut = min(16, min(rect.width, rect.height) / 2)
@@ -1371,21 +1494,14 @@ final class GlassPanelShell: NSView {
             outline.close()
         }
 
-        let highlight = NSColor(srgbRed: 0.25, green: 0.44, blue: 0.67, alpha: 0.97)
-        let deepBlue = NSColor(srgbRed: 0.06, green: 0.14, blue: 0.25, alpha: 0.98)
-        let edgeBlue = NSColor(srgbRed: 0.14, green: 0.29, blue: 0.46, alpha: 0.98)
-        NSGradient(colorsAndLocations: (edgeBlue, 0), (deepBlue, 0.32), (deepBlue, 0.73), (highlight, 1))?
-            .draw(in: outline, angle: 75)
-        NSColor(srgbRed: 0.48, green: 0.76, blue: 1, alpha: 0.78).setStroke()
-        outline.lineWidth = 1.5
-        outline.stroke()
+        return outline
     }
 
     private func panelOutline(in rect: CGRect) -> NSBezierPath {
         let left = rect.minX, right = rect.maxX, bottom = rect.minY, top = rect.maxY
         let outline = NSBezierPath()
         outline.move(to: CGPoint(x: left + 42, y: top))
-        let shoulder = min(10, rect.height * 0.04)
+        let shoulder = Self.notchDepth(outlineHeight: rect.height)
         outline.line(to: CGPoint(x: rect.midX - 63, y: top))
         outline.curve(to: CGPoint(x: rect.midX - 34, y: top - shoulder),
                       controlPoint1: CGPoint(x: rect.midX - 51, y: top),
@@ -1428,6 +1544,20 @@ final class GlassPanelShell: NSView {
         outline.close()
         return outline
     }
+}
+
+@MainActor
+private final class GlassPanelRim: NSView {
+    private weak var shell: GlassPanelShell?
+
+    init(shell: GlassPanelShell) {
+        self.shell = shell
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) { shell?.drawSurface(translucent: true) }
 }
 
 @MainActor
@@ -1542,5 +1672,151 @@ private final class PanelResizeHandle: NSView {
     private func showGrip(_ value: Bool) {
         highlighted = value
         needsDisplay = true
+    }
+}
+
+@MainActor
+final class GlassSlider: NSSlider {
+    weak var rippleHost: NSView?
+    private var lastRippleValue: Double?
+    private var lastRipple: CFTimeInterval = 0
+    private var glassCell: GlassSliderCell? { cell as? GlassSliderCell }
+
+    var usesGlass = false {
+        didSet {
+            guard oldValue != usesGlass else { return }
+            glassCell?.usesGlass = usesGlass
+            needsDisplay = true
+        }
+    }
+
+    var isTrackingPointer: Bool { lastRippleValue != nil }
+
+    init(value: Double = 0, minValue: Double = 0, maxValue: Double = 1,
+         vertical: Bool = false, fillFromCenter: Bool = false) {
+        let size = vertical ? NSSize(width: 26, height: 126) : NSSize(width: 100, height: 22)
+        super.init(frame: NSRect(origin: .zero, size: size))
+        let drawing = GlassSliderCell()
+        drawing.isVertical = vertical
+        drawing.fillFromCenter = fillFromCenter
+        cell = drawing
+        self.minValue = minValue
+        self.maxValue = maxValue
+        doubleValue = value
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseDown(with event: NSEvent) {
+        lastRippleValue = doubleValue
+        defer { lastRippleValue = nil }
+        super.mouseDown(with: event)
+    }
+
+    func showRippleDuringDrag() {
+        guard usesGlass, let previous = lastRippleValue, abs(doubleValue - previous) > 0.01,
+              isEnabled, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let host = rippleHost, let glassCell else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastRipple >= 0.085 else { return }
+        lastRipple = now
+        lastRippleValue = doubleValue
+        host.wantsLayer = true
+        guard let surface = host.layer else { return }
+        let knob = glassCell.knobRect(flipped: isFlipped)
+        let center = host.convertToLayer(host.convert(NSPoint(x: knob.midX, y: knob.midY), from: self))
+        let radius = max(13, min(23, min(knob.width, knob.height) * 1.25))
+        let duration = 0.38
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, alpha) in [0.64, 0.32].enumerated() {
+            let ring = CAShapeLayer()
+            ring.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
+            ring.position = center
+            ring.path = CGPath(ellipseIn: ring.bounds.insetBy(dx: 1, dy: radius * 0.17), transform: nil)
+            ring.fillColor = nil
+            ring.strokeColor = NSColor(srgbRed: 0.62, green: 0.90, blue: 1, alpha: 1).cgColor
+            ring.lineWidth = 0.85
+            ring.opacity = 0
+            surface.addSublayer(ring)
+
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.30
+            grow.toValue = 1
+            grow.duration = duration
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = alpha
+            fade.toValue = 0
+            fade.duration = duration
+            let wave = CAAnimationGroup()
+            wave.animations = [grow, fade]
+            wave.beginTime = ring.convertTime(now, from: nil) + Double(index) * 0.045
+            wave.duration = duration
+            wave.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ring.add(wave, forKey: "ripple")
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.1) { [weak ring] in
+                ring?.removeFromSuperlayer()
+            }
+        }
+        CATransaction.commit()
+    }
+}
+
+@MainActor
+private final class GlassSliderCell: NSSliderCell {
+    var usesGlass = false
+    var fillFromCenter = false
+
+    override func continueTracking(last lastPoint: NSPoint, current currentPoint: NSPoint, in controlView: NSView) -> Bool {
+        let tracking = super.continueTracking(last: lastPoint, current: currentPoint, in: controlView)
+        (controlView as? GlassSlider)?.showRippleDuringDrag()
+        return tracking
+    }
+
+    override func drawBar(inside rect: NSRect, flipped: Bool) {
+        guard usesGlass else { super.drawBar(inside: rect, flipped: flipped); return }
+        let available = isVertical ? rect.width : rect.height
+        let width = min(5, max(3, available * 0.28))
+        let track = isVertical
+            ? NSRect(x: rect.midX - width / 2, y: rect.minY, width: width, height: rect.height)
+            : NSRect(x: rect.minX, y: rect.midY - width / 2, width: rect.width, height: width)
+        let groove = NSBezierPath(roundedRect: track, xRadius: width / 2, yRadius: width / 2)
+        NSColor.black.withAlphaComponent(isEnabled ? 0.26 : 0.14).setFill()
+        groove.fill()
+        NSColor.white.withAlphaComponent(0.22).setStroke()
+        groove.lineWidth = 0.5
+        groove.stroke()
+        guard isEnabled else { return }
+
+        let knob = knobRect(flipped: flipped)
+        let fill: NSRect
+        if isVertical {
+            let origin = fillFromCenter ? track.midY : (flipped ? track.maxY : track.minY)
+            let position = min(track.maxY, max(track.minY, knob.midY))
+            fill = NSRect(x: track.minX, y: min(origin, position), width: width, height: abs(position - origin))
+        } else {
+            let rightToLeft = controlView?.userInterfaceLayoutDirection == .rightToLeft
+            let origin = fillFromCenter ? track.midX : (rightToLeft ? track.maxX : track.minX)
+            let position = min(track.maxX, max(track.minX, knob.midX))
+            fill = NSRect(x: min(origin, position), y: track.minY, width: abs(position - origin), height: width)
+        }
+        guard fill.width > 0.5, fill.height > 0.5 else { return }
+        NSColor(srgbRed: 0.33, green: 0.79, blue: 0.98, alpha: 0.86).setFill()
+        NSBezierPath(roundedRect: fill, xRadius: width / 2, yRadius: width / 2).fill()
+    }
+
+    override func drawKnob(_ knobRect: NSRect) {
+        guard usesGlass else { super.drawKnob(knobRect); return }
+        let width = min(15, knobRect.width - 1, knobRect.height - 1)
+        let height = width
+        guard width > 0, height > 0 else { return }
+        let rect = NSRect(x: knobRect.midX - width / 2, y: knobRect.midY - height / 2, width: width, height: height)
+        let lens = NSBezierPath(roundedRect: rect, xRadius: width / 2, yRadius: height / 2)
+        let upper = NSColor(srgbRed: 0.88, green: 0.97, blue: 1, alpha: isEnabled ? 0.98 : 0.47)
+        let lower = NSColor(srgbRed: 0.26, green: 0.61, blue: 0.79, alpha: isEnabled ? 0.94 : 0.40)
+        NSGradient(starting: lower, ending: upper)?.draw(in: lens, angle: controlView?.isFlipped == true ? -90 : 90)
+        NSColor.white.withAlphaComponent(isEnabled ? 0.72 : 0.28).setStroke()
+        lens.lineWidth = 0.75
+        lens.stroke()
     }
 }

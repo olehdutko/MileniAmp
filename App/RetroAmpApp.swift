@@ -115,9 +115,6 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let title = NSTextField(labelWithString: "")
     private let trackDisplay = NSStackView()
     private let status = NSTextField(labelWithString: "")
-    private let glassStatus = NSTextField(labelWithString: "")
-    private weak var glassStatusRow: GlassNativeRow?
-    private let glassHeader = NSView()
     private var glassHeaderClearance: NSLayoutConstraint?
     private var glassTrackHeight: NSLayoutConstraint?
     private let elapsed = NSButton()
@@ -125,16 +122,22 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private weak var elapsedRow: GlassNativeRow?
     private weak var durationRow: GlassNativeRow?
     private var elapsedMinimumWidth: NSLayoutConstraint?
-    private let seek = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
-    private let volume = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
-    private let play = NSButton()
-    private let stop = NSButton()
-    private let previous = NSButton()
-    private let next = NSButton()
-    private let balance = NSSlider(value: 0, minValue: -1, maxValue: 1, target: nil, action: nil)
+    private let seek = GlassSlider()
+    private let volume = GlassSlider(value: 1)
+    private let play = GlassTransportButton()
+    private let stop = GlassTransportButton()
+    private let previous = GlassTransportButton()
+    private let next = GlassTransportButton()
+    private let balance = GlassSlider(minValue: -1, fillFromCenter: true)
     private let shuffle = NSButton()
     private let repeatMode = NSPopUpButton()
-    private weak var playbackOptionsRow: GlassNativeRow?
+    private var playerGlassRows: [GlassNativeRow] = []
+    private lazy var visualizerHeight = visualizer.heightAnchor.constraint(equalToConstant: 35)
+    private var glassPlayerBottomClearance: NSLayoutConstraint?
+    private var transportButtonSizes: [NSLayoutConstraint] = []
+    private weak var playerTransportRow: NSStackView?
+    private weak var playbackOptionsStack: NSStackView?
+    private var playerSliderWidths: [NSLayoutConstraint] = []
     private var showsRemainingTime = false
 
     static func main() {
@@ -176,6 +179,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             MainActor.assumeIsolated { self?.backend.prepareForSleep() }
         }
         trackMetadata.onChange = { [weak self] in
+            self?.updateGenrePreset()
             self?.refresh()
             self?.playlist?.refreshMetadata()
             self?.queueBrowser.refreshMetadata()
@@ -184,6 +188,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         player.onChange = { [weak self] in
             guard let self else { return }
             self.trackMetadata.update(self.player.state.entries, active: self.player.state.active)
+            self.updateGenrePreset()
             self.refresh()
             self.playlist?.refresh()
             self.queueBrowser.refresh()
@@ -302,6 +307,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         defaultOutputProfile = saved.outputFallback ??
             OutputEQProfile(settings: saved.equalizer, enabled: saved.equalizerEnabled)
         let profile = outputUID.flatMap { outputProfiles[$0] } ?? defaultOutputProfile
+        backend.automaticGenreEQ = saved.automaticGenreEQ ?? true
+        backend.setInputGain(saved.inputGain ?? 0)
         backend.setEqualizer(profile.settings, enabled: profile.enabled)
         panels.setZoom(CGFloat(saved.zoom))
         panels.restoreGlassScale(saved.glassScale)
@@ -332,6 +339,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         session.volume = state.volume
         session.balance = state.balance
+        session.automaticGenreEQ = backend.automaticGenreEQ
+        session.inputGain = backend.inputGain
         session.repeatMode = state.repeatMode
         session.shuffle = state.shuffleEnabled
         let profile = currentOutputProfile
@@ -397,6 +406,12 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if menuItem.action == #selector(toggleMiniPlayer) {
             menuItem.state = panels.isInMiniPlayerMode ? .on : .off
         }
+        if menuItem.action == #selector(toggleGenreEQ) {
+            menuItem.state = backend.automaticGenreEQ ? .on : .off
+        }
+        if menuItem.action == #selector(setInputGain(_:)) {
+            menuItem.state = Float(menuItem.tag) == backend.inputGain ? .on : .off
+        }
         return menuItem.action != #selector(togglePlayback) || !(NSApp.keyWindow?.firstResponder is NSTextView)
     }
 
@@ -450,6 +465,18 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         playbackMenu.addItem(menuItem("shuffle", action: #selector(toggleShuffle), key: ""))
         playbackMenu.addItem(menuItem("repeat", action: #selector(cycleRepeat), key: ""))
         playbackMenu.addItem(menuItem("timeMode", action: #selector(toggleTimeMode), key: ""))
+        playbackMenu.addItem(.separator())
+        playbackMenu.addItem(menuItem("eq.autoGenre", action: #selector(toggleGenreEQ), key: ""))
+        let gainItem = NSMenuItem(title: localized("eq.preamp"), action: nil, keyEquivalent: "")
+        let gainMenu = NSMenu(title: gainItem.title)
+        for gain in -12...12 {
+            let item = NSMenuItem(title: String(format: "%+d dB", gain), action: #selector(setInputGain(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = gain
+            gainMenu.addItem(item)
+        }
+        gainItem.submenu = gainMenu
+        playbackMenu.addItem(gainItem)
         playbackItem.submenu = playbackMenu
         menu.addItem(playbackItem)
         let viewItem = NSMenuItem()
@@ -590,13 +617,11 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         title.lineBreakMode = .byTruncatingMiddle
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.setAccessibilityIdentifier("player.title")
-        for label in [status, glassStatus] {
-            label.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
-            label.lineBreakMode = .byTruncatingTail
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            label.setAccessibilityIdentifier("player.status")
-        }
-        glassStatus.alignment = .right
+        status.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+        status.lineBreakMode = .byTruncatingTail
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        status.setAccessibilityIdentifier("player.status")
+        status.isHidden = true
         elapsed.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         elapsed.bezelStyle = .rounded
         elapsed.target = self
@@ -617,7 +642,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         configure(next, "next", action: #selector(nextTrack), id: "player.next")
         play.keyEquivalent = "\r"
         play.bezelColor = .systemBlue
-        let openButton = NSButton()
+        let openButton = GlassTransportButton()
         configure(openButton, "open", action: #selector(chooseFile), id: "player.open")
 
         seek.target = self
@@ -630,13 +655,15 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         volume.isContinuous = true
         volume.setAccessibilityLabel(localized("volume"))
         volume.setAccessibilityIdentifier("player.volume")
-        volume.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        let volumeWidth = volume.widthAnchor.constraint(equalToConstant: 88)
         balance.target = self
         balance.action = #selector(changeBalance)
         balance.isContinuous = true
         balance.setAccessibilityLabel(localized("balance"))
         balance.setAccessibilityIdentifier("player.balance")
-        balance.widthAnchor.constraint(equalToConstant: 80).isActive = true
+        let balanceWidth = balance.widthAnchor.constraint(equalToConstant: 80)
+        playerSliderWidths = [volumeWidth, balanceWidth]
+        NSLayoutConstraint.activate(playerSliderWidths)
 
         shuffle.setButtonType(.switch)
         shuffle.title = localized("shuffle")
@@ -665,47 +692,91 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         self.elapsedRow = elapsedRow
         self.durationRow = durationRow
-        let timeRow = NSStackView(views: [elapsedRow, seek, durationRow])
+        let seekStack = NSStackView(views: [seek])
+        seek.rippleHost = seekStack
+        let seekRow = GlassNativeRow(controls: seekStack)
+        seekRow.onScale = { [weak seek] scale in seek?.controlSize = scale < 0.85 ? .small : .regular }
+        let timeRow = NSStackView(views: [elapsedRow, seekRow, durationRow])
         timeRow.spacing = 10
         timeRow.alignment = .centerY
-        let controls = NSStackView(views: [
-            previous, play, stop, next, NSView(), openButton
-        ])
-        controls.spacing = 8
-        controls.alignment = .centerY
-        let playlistButton = NSButton()
+        let playlistButton = GlassTransportButton()
         configure(playlistButton, "playlist", action: #selector(togglePlaylist), id: "player.playlist")
-        controls.addArrangedSubview(playlistButton)
-        let eqButton = NSButton()
+        let eqButton = GlassTransportButton()
         configure(eqButton, "eq.short", action: #selector(toggleEqualizer), id: "player.equalizer")
-        controls.addArrangedSubview(eqButton)
         playerButtons = [(previous, "backward.end.fill"), (play, "play.fill"), (stop, "stop.fill"),
                          (next, "forward.end.fill"), (openButton, "eject.fill"),
                          (playlistButton, "music.note.list"), (eqButton, "slider.vertical.3")]
 
+        let transportRows = [[previous, play, stop, next], [openButton, playlistButton, eqButton]].map { buttons in
+            let stack = NSStackView(views: buttons)
+            stack.spacing = 7
+            stack.alignment = .centerY
+            let row = GlassNativeRow(controls: stack, sizeToControls: true)
+            let widths = buttons.map { $0.widthAnchor.constraint(equalToConstant: 36) }
+            let heights = buttons.map { $0.heightAnchor.constraint(equalToConstant: 26) }
+            transportButtonSizes.append(contentsOf: widths + heights)
+            row.onScale = { [weak stack] scale in
+                let spacing = max(2, (5 * scale).rounded())
+                let widthAvailable = (PanelWindows.glassPanelSize.width - 44) * scale
+                let widthLimit = floor((widthAvailable - 5 * spacing - 8 * scale) / 7)
+                let width = (0.75 * min(2 * max(23, (36 * scale).rounded()), widthLimit)).rounded()
+                for constraint in widths { constraint.constant = width }
+                for height in heights { height.constant = (1.5 * max(17, (27 * scale).rounded())).rounded() }
+                stack?.spacing = spacing
+                let size = (1.5 * glassPointSize(15, scale: scale, minimum: 11)).rounded()
+                for button in stack?.arrangedSubviews.compactMap({ $0 as? NSButton }) ?? [] {
+                    button.controlSize = size < 12 ? .small : .regular
+                    button.symbolConfiguration = .init(pointSize: size, weight: .semibold)
+                }
+            }
+            return row
+        }
+        let controls = NSStackView(views: [transportRows[0], NSView(), transportRows[1]])
+        controls.spacing = 8
+        controls.alignment = .centerY
+        playerTransportRow = controls
+
         let playbackOptions = NSStackView(views: [shuffle, repeatMode])
         playbackOptions.alignment = .centerY
         playbackOptions.spacing = 8
-        let playbackRow = GlassNativeRow(controls: playbackOptions, sizeToControls: true)
-        playbackRow.onScale = { [weak self] scale in self?.setPlaybackOptionFonts(scale: scale) }
-        playbackOptionsRow = playbackRow
-        let options = NSStackView(views: [
-            NSTextField(labelWithString: localized("volume")), volume,
-            NSTextField(labelWithString: localized("balance")), balance,
-            NSView(), playbackRow
-        ])
+        playbackOptionsStack = playbackOptions
+        let volumeLabel = NSTextField(labelWithString: localized("volume"))
+        let balanceLabel = NSTextField(labelWithString: localized("balance"))
+        let options = NSStackView(views: [volumeLabel, volume, balanceLabel, balance, NSView(), playbackOptions])
         options.spacing = 8
         options.alignment = .centerY
+        volume.rippleHost = options
+        balance.rippleHost = options
+        let optionsRow = GlassNativeRow(controls: options)
+        optionsRow.onScale = { [weak self, weak options, weak volumeLabel, weak balanceLabel] scale in
+            guard let self else { return }
+            self.setPlaybackOptionFonts(scale: scale)
+            let size = glassPointSize(13, scale: scale)
+            for label in [volumeLabel, balanceLabel] { label?.font = .systemFont(ofSize: size, weight: .medium) }
+            for slider in [self.volume, self.balance] { slider.controlSize = scale < 0.85 ? .small : .regular }
+            volumeWidth.constant = 88 * scale
+            balanceWidth.constant = 80 * scale
+            options?.spacing = max(4, 8 * scale)
+        }
+        playerGlassRows = transportRows + [seekRow, optionsRow]
         let divider = NSBox()
         divider.boxType = .separator
         visualizer.mode = visualizerMode
         visualizer.widthAnchor.constraint(equalToConstant: 146).isActive = true
-        visualizer.heightAnchor.constraint(equalToConstant: 35).isActive = true
-        for view in [title, NSView(), visualizer] { trackDisplay.addArrangedSubview(view) }
+        visualizerHeight.isActive = true
+        let titleStack = NSStackView(views: [title])
+        let titleRow = GlassNativeRow(controls: titleStack)
+        titleRow.onScale = { [weak title] scale in
+            let size = glassPointSize(20, scale: scale, minimum: 11)
+            title?.font = NSFont(name: "Menlo-Bold", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .semibold)
+        }
+        playerGlassRows.append(titleRow)
+        for view in [titleRow, visualizer] { trackDisplay.addArrangedSubview(view) }
+        visualizer.setContentHuggingPriority(.required, for: .horizontal)
         trackDisplay.alignment = .centerY
         trackDisplay.spacing = 12
         trackDisplay.wantsLayer = true
-        let layout = NSStackView(views: [status, trackDisplay, timeRow, divider, controls, options])
+        let layout = NSStackView(views: [status, trackDisplay, timeRow, divider, controls, optionsRow])
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 12
@@ -721,43 +792,12 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             trackDisplay.widthAnchor.constraint(equalTo: layout.widthAnchor),
             timeRow.widthAnchor.constraint(equalTo: layout.widthAnchor),
             controls.widthAnchor.constraint(equalTo: layout.widthAnchor),
-            options.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            optionsRow.widthAnchor.constraint(equalTo: layout.widthAnchor),
             divider.widthAnchor.constraint(equalTo: layout.widthAnchor)
         ])
-        let logo = NSImageView()
-        logo.image = appIcon
-        logo.imageScaling = .scaleProportionallyUpOrDown
-        logo.setAccessibilityElement(false)
-        let statusControls = NSStackView(views: [NSView(), glassStatus])
-        statusControls.alignment = .centerY
-        statusControls.spacing = 0
-        let statusRow = GlassNativeRow(controls: statusControls)
-        statusRow.onScale = { [weak self] scale in
-            self?.glassStatus.font = .monospacedSystemFont(ofSize: max(10, 12 * scale), weight: .medium)
-        }
-        glassStatusRow = statusRow
-        glassHeader.isHidden = true
-        glassHeader.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(glassHeader)
-        for view in [logo, statusRow] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            glassHeader.addSubview(view)
-        }
-        NSLayoutConstraint.activate([
-            glassHeader.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
-            glassHeader.leadingAnchor.constraint(equalTo: layout.leadingAnchor),
-            glassHeader.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -96),
-            glassHeader.heightAnchor.constraint(equalToConstant: 56),
-            logo.leadingAnchor.constraint(equalTo: glassHeader.leadingAnchor),
-            logo.centerYAnchor.constraint(equalTo: glassHeader.centerYAnchor),
-            logo.widthAnchor.constraint(equalTo: glassHeader.heightAnchor),
-            logo.heightAnchor.constraint(equalTo: glassHeader.heightAnchor),
-            statusRow.trailingAnchor.constraint(equalTo: glassHeader.trailingAnchor),
-            statusRow.topAnchor.constraint(equalTo: glassHeader.topAnchor, constant: 6),
-            statusRow.leadingAnchor.constraint(equalTo: logo.trailingAnchor, constant: 12)
-        ])
-        glassHeaderClearance = layout.topAnchor.constraint(greaterThanOrEqualTo: glassHeader.bottomAnchor, constant: 5)
+        glassHeaderClearance = layout.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: 58)
         glassTrackHeight = trackDisplay.heightAnchor.constraint(greaterThanOrEqualToConstant: 43)
+        glassPlayerBottomClearance = layout.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -9)
         let controlWidth = max(controls.fittingSize.width, options.fittingSize.width) + 44
         nativePlayerSize = NSSize(width: max(size.width, controlWidth), height: size.height)
         nativePlayerLayout = layout
@@ -789,7 +829,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func chooseFiles(autoplay: Bool) {
         guard let window = activePlayerWindow else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio]
+        panel.allowedContentTypes = [.audio, PlaylistWindow.cueType]
         panel.allowsMultipleSelection = true
         panel.beginSheetModal(for: window) { [weak self] response in
             if response == .OK { self?.open(panel.urls, autoplay: autoplay) }
@@ -797,6 +837,11 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func open(_ urls: [URL], autoplay: Bool = false) {
+        if urls.contains(where: { $0.pathExtension.lowercased() == "cue" }) {
+            if playlist?.window?.isVisible != true { togglePlaylist() }
+            playlist?.importFiles(urls, opening: autoplay)
+            return
+        }
         let entries = urls.filter(\.isFileURL).map { selectedAudioFile($0) }
         guard let first = entries.first else { return }
         player.perform {
@@ -812,9 +857,20 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func stopPlayback() { player.perform { $0.stop() } }
     @objc private func nextTrack() { player.perform { $0.next() } }
     @objc private func previousTrack() { player.perform { $0.previous() } }
-    @objc private func seekPlayback() { player.perform { $0.seek(seek.doubleValue) } }
-    @objc private func changeVolume() { player.perform { $0.setVolume(volume.floatValue) } }
-    @objc private func changeBalance() { player.perform { $0.setBalance(balance.floatValue) } }
+    @objc private func seekPlayback() {
+        seek.showRippleDuringDrag()
+        player.perform { $0.seek(seek.doubleValue) }
+    }
+
+    @objc private func changeVolume() {
+        volume.showRippleDuringDrag()
+        player.perform { $0.setVolume(volume.floatValue) }
+    }
+
+    @objc private func changeBalance() {
+        balance.showRippleDuringDrag()
+        player.perform { $0.setBalance(balance.floatValue) }
+    }
 
     @objc private func toggleShuffle() {
         player.perform {
@@ -852,7 +908,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         guard activePlayerWindow?.attachedSheet == nil else { return }
         if miniPlayer == nil {
-            let controller = MiniPlayer(player: player, metadata: trackMetadata, albumInk: playlistAlbumInk)
+            let controller = MiniPlayer(player: player, metadata: trackMetadata, metadataInks: playlistMetadataInks,
+                                        visualizationMode: visualizerMode, colors: palette.visualizer)
             controller.window?.delegate = self
             controller.onShowFullPlayer = { [weak self] in self?.showFullPlayer() }
             if let mini = controller.window, let window, let screen = window.screen ?? NSScreen.main {
@@ -865,16 +922,40 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panels.hideForMiniPlayer()
         miniPlayer?.window?.makeKeyAndOrderFront(nil)
         miniPlayer?.refresh()
+        updateVisualization()
     }
 
     private func showFullPlayer() {
         guard panels.isInMiniPlayerMode, miniPlayer?.window?.attachedSheet == nil else { return }
         miniPlayer?.window?.orderOut(nil)
         panels.restoreFromMiniPlayer()
+        updateVisualization()
+    }
+
+    @objc private func setInputGain(_ sender: NSMenuItem) {
+        backend.setInputGain(Float(sender.tag))
+        equalizer?.refresh()
+        observeSessionChanges()
+    }
+
+    @objc private func toggleGenreEQ() {
+        backend.automaticGenreEQ.toggle()
+        updateGenrePreset()
+        equalizer?.outputProfileDidChange()
+        observeSessionChanges()
+    }
+
+    private func updateGenrePreset() {
+        guard backend.automaticGenreEQ else { return }
+        let state = player.state
+        let preset = state.active.flatMap { trackMetadata.genrePreset(for: $0, in: state.entries) }
+        guard backend.genrePreset != preset else { return }
+        backend.setGenrePreset(preset)
+        equalizer?.outputProfileDidChange()
     }
 
     private var currentOutputProfile: OutputEQProfile {
-        OutputEQProfile(settings: backend.eqSettings, enabled: backend.isEQEnabled)
+        OutputEQProfile(settings: backend.manualEQSettings, enabled: backend.isEQEnabled)
     }
 
     private func updateOutputProfile(_ uid: String?) {
@@ -1411,10 +1492,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         refresh()
     }
 
-    private var playlistAlbumInk: NSColor {
+    private var playlistMetadataInks: (artist: NSColor, album: NSColor) {
         let theme = themeLibrary?.themes.first { $0.id.uuidString == themeID }
         let foreground = theme?.modernPlaylist?.playlistColors?.text ?? palette.foreground
-        return playlistTagInks(for: foreground.appKit).album
+        return playlistTagInks(for: foreground.appKit)
     }
 
     private func applyPalette() {
@@ -1423,51 +1504,73 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panels.setBackground(palette.panel.appKit, for: .equalizer)
         panels.setBackground(palette.panel.appKit, for: .playlist)
         title.textColor = palette.foreground.appKit
-        glassHeader.isHidden = !glass
-        if let glassStatusRow, let window = window as? RetroAmpPanelWindow {
-            window.placeNativeGlassRow(glassStatusRow, enabled: glass)
-        }
+        (window as? RetroAmpPanelWindow)?.setGlassBadge(glass ? appIcon : nil)
         glassHeaderClearance?.isActive = glass
         glassTrackHeight?.isActive = glass
-        status.isHidden = glass
+        glassPlayerBottomClearance?.isActive = glass
+        visualizerHeight.constant = glass ? VisualizationView.glassHeight : 35
+        if let stack = nativePlayerLayout as? NSStackView, let playerTransportRow {
+            stack.spacing = glass ? 4 : 12
+            stack.setCustomSpacing(glass ? 14 : 12, after: playerTransportRow)
+        }
         let lcd = palette.displayBackground?.appKit
-        title.font = if glass {
-            NSFont(name: "Menlo-Bold", size: 20) ?? .monospacedSystemFont(ofSize: 20, weight: .semibold)
-        } else {
-            lcd == nil ? .systemFont(ofSize: 26, weight: .semibold) : .monospacedSystemFont(ofSize: 24, weight: .medium)
+        if !glass {
+            title.font = lcd == nil ? .systemFont(ofSize: 26, weight: .semibold)
+                : .monospacedSystemFont(ofSize: 24, weight: .medium)
         }
-        trackDisplay.edgeInsets = if glass {
-            NSEdgeInsets(top: 9, left: 15, bottom: 9, right: 12)
-        } else {
-            lcd == nil ? NSEdgeInsets() : NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 8)
-        }
-        trackDisplay.layer?.backgroundColor = lcd?.withAlphaComponent(glass ? 0.83 : 1).cgColor
-        trackDisplay.layer?.cornerRadius = glass ? 14 : lcd == nil ? 0 : 7
-        trackDisplay.layer?.borderWidth = lcd == nil ? 0 : 1
+        let trackBackground = glass ? nil : lcd
+        trackDisplay.edgeInsets = trackBackground == nil ? NSEdgeInsets()
+            : NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 8)
+        trackDisplay.layer?.backgroundColor = trackBackground?.cgColor
+        if glass { NSLayoutConstraint.activate(transportButtonSizes) }
+        else { NSLayoutConstraint.deactivate(transportButtonSizes) }
+        trackDisplay.layer?.cornerRadius = trackBackground == nil ? 0 : 7
+        trackDisplay.layer?.borderWidth = trackBackground == nil ? 0 : 1
         trackDisplay.layer?.borderColor = palette.accent.appKit.withAlphaComponent(0.28).cgColor
         for (button, symbol) in playerButtons {
             button.bezelStyle = .rounded
+            button.isBordered = !glass
+            button.imageScaling = glass ? .scaleNone : .scaleProportionallyDown
+            if !glass {
+                button.controlSize = .large
+                button.symbolConfiguration = nil
+            }
             button.image = glass ? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) : nil
             button.imagePosition = glass ? .imageOnly : .noImage
             let label = button.accessibilityLabel() ?? button.title
             button.title = glass ? "" : label
-            button.toolTip = glass ? label : nil
+            switch symbol {
+            case "music.note.list": button.toolTip = localized("player.tooltip.playlist")
+            case "slider.vertical.3": button.toolTip = localized("player.tooltip.equalizer")
+            default: button.toolTip = label
+            }
             button.contentTintColor = glass ? palette.foreground.appKit : nil
         }
         shuffle.setButtonType(glass ? .pushOnPushOff : .switch)
         shuffle.bezelStyle = glass ? .rounded : .automatic
+        shuffle.isBordered = !glass
+        shuffle.imageScaling = glass ? .scaleNone : .scaleProportionallyDown
         shuffle.image = glass ? NSImage(systemSymbolName: "shuffle", accessibilityDescription: nil) : nil
         shuffle.imagePosition = glass ? .imageOnly : .imageLeading
         shuffle.toolTip = glass ? localized("shuffle") : nil
         shuffle.contentTintColor = nil
-        if let playbackOptionsRow, let window = window as? RetroAmpPanelWindow {
-            window.placeNativeGlassRow(playbackOptionsRow, enabled: glass)
-            if !glass { setPlaybackOptionFonts(scale: nil) }
+        if let window = window as? RetroAmpPanelWindow {
+            for row in playerGlassRows {
+                window.placeNativeGlassRow(row, enabled: glass)
+                if !glass { row.controls.spacing = 8 }
+            }
+        }
+        if !glass {
+            setPlaybackOptionFonts(scale: nil)
+            for (constraint, width) in zip(playerSliderWidths, [88.0, 80.0]) { constraint.constant = width }
+            for slider in [seek, volume, balance] { slider.controlSize = .regular }
+            let labels = playbackOptionsStack?.superview?.subviews.compactMap { $0 as? NSTextField } ?? []
+            for label in labels { label.font = .systemFont(ofSize: NSFont.systemFontSize) }
         }
         play.bezelColor = glass ? palette.playing.appKit : palette.accent.appKit
         play.contentTintColor = glass ? palette.playing.appKit : nil
         let sliders = [seek, volume, balance]
-        for slider in sliders { slider.trackFillColor = glass ? palette.accent.appKit : nil }
+        for slider in sliders { slider.usesGlass = glass }
         if let window = window as? RetroAmpPanelWindow {
             for row in [elapsedRow, durationRow].compactMap({ $0 }) {
                 window.placeNativeGlassRow(row, enabled: glass)
@@ -1479,9 +1582,11 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             elapsed.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             total.font = elapsed.font
         }
+        elapsed.isBordered = !glass
         elapsed.contentTintColor = glass ? palette.playing.appKit : nil
         playlist?.applyPalette(palette)
-        miniPlayer?.setAlbumInk(playlistAlbumInk)
+        miniPlayer?.setMetadataInks(playlistMetadataInks)
+        miniPlayer?.setSpectrumColors(palette.visualizer)
         visualizer.colors = palette.visualizer
         let imported = themeLibrary?.themes.first { $0.id.uuidString == themeID }
         if let artwork = playlist?.applySkin(imported) { panels.applyArtwork(artwork, for: .playlist) }
@@ -1495,17 +1600,18 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private static func glassTimeFont(scale: CGFloat) -> NSFont {
-        .monospacedDigitSystemFont(ofSize: max(10, 15 * scale), weight: .semibold)
+        .monospacedDigitSystemFont(ofSize: glassPointSize(15, scale: scale), weight: .semibold)
     }
 
     private func setPlaybackOptionFonts(scale: CGFloat?) {
-        let size = scale.map { max(10, 13 * $0) } ?? NSFont.systemFontSize
+        let size = scale.map { glassPointSize(13, scale: $0) } ?? NSFont.systemFontSize
         let controlSize: NSControl.ControlSize = size < 12 ? .mini : .regular
         for control in [shuffle, repeatMode] as [NSButton] {
             control.controlSize = controlSize
             control.font = .systemFont(ofSize: size, weight: scale == nil ? .regular : .medium)
         }
-        playbackOptionsRow?.controls.spacing = scale.map { max(4, 8 * $0) } ?? 8
+        shuffle.symbolConfiguration = scale.map(glassUtilitySymbol(at:))
+        playbackOptionsStack?.spacing = scale.map { max(4, 8 * $0) } ?? 8
     }
 
     @objc private func selectVisualization(_ sender: NSMenuItem) {
@@ -1513,13 +1619,15 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
               let mode = VisualizationMode(rawValue: name) else { return }
         visualizerMode = mode
         visualizer.mode = mode
+        miniPlayer?.setVisualizationMode(mode)
         for item in visualizerMenuItems { item.state = item === sender ? .on : .off }
         updateVisualization()
     }
 
     private func updateVisualization() {
-        let visible = isReadyToSave && window?.isVisible == true &&
-            window?.isMiniaturized != true && !NSApp.isHidden
+        let mainVisible = window?.isVisible == true && window?.isMiniaturized != true
+        let miniVisible = miniPlayer?.window?.isVisible == true
+        let visible = isReadyToSave && !NSApp.isHidden && (mainVisible || miniVisible)
         let activeMode = visible ? visualizerMode : .off
         if let skinVisualizer = modernPlayer?.skinVisualizer, skinVisualizer.mode != activeMode {
             skinVisualizer.mode = activeMode
@@ -1530,6 +1638,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 visualizerTimer.invalidate()
                 self.visualizerTimer = nil
                 visualizer.clear()
+                miniPlayer?.clearSpectrum()
             }
         } else if visualizerTimer == nil {
             visualizerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
@@ -1546,11 +1655,16 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if displayedGeneration != generation {
             visualizer.clear()
             modernPlayer?.skinVisualizer?.clear()
+            miniPlayer?.clearSpectrum()
             displayedGeneration = generation
         }
         let frame = backend.takeVisualization()
-        visualizer.display(frame)
-        modernPlayer?.skinVisualizer?.display(frame)
+        if miniPlayer?.window?.isVisible == true {
+            miniPlayer?.displaySpectrum(frame)
+        } else {
+            visualizer.display(frame)
+            modernPlayer?.skinVisualizer?.display(frame)
+        }
     }
 
     @objc private func toggleTimeMode() {
@@ -1567,22 +1681,26 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         equalizer?.refreshMeter()
         let state = player.state
         let playing = state.phase == .playing
-        title.stringValue = state.active.map { trackMetadata.playerTitle(for: $0) ?? "—" } ?? localized("noTrack")
-        title.toolTip = state.active == nil ? nil : title.stringValue
-        let statusLabel = themeID == "glass" ? glassStatus : status
-        statusLabel.stringValue = localized(state.failure?.rawValue ?? sessionWarning ?? state.phase.rawValue)
-        statusLabel.textColor = state.failure != nil ? .systemRed : (playing ? palette.playing.appKit : palette.accent.appKit)
+        let glass = themeID == "glass"
+        let message = (state.failure?.rawValue ?? sessionWarning).map(localized)
+        let trackTitle = state.active.map { trackMetadata.playerTitle(for: $0) ?? "—" } ?? localized("noTrack")
+        title.stringValue = glass ? message ?? trackTitle : trackTitle
+        title.toolTip = message ?? (state.active == nil ? nil : trackTitle)
+        title.textColor = glass && state.failure != nil ? .systemRed : palette.foreground.appKit
+        status.stringValue = message ?? ""
+        status.textColor = state.failure != nil ? .systemRed : palette.accent.appKit
+        status.isHidden = glass || message == nil
         let playLabel = localized(playing ? "pause" : "play")
         let playTitle = themeID == "glass" ? "" : playLabel
         if play.title != playTitle { play.title = playTitle }
         play.setAccessibilityLabel(playLabel)
+        play.toolTip = playLabel
         if themeID == "glass" {
             let symbol = playing ? pauseSymbol : playSymbol
             if play.image !== symbol {
                 play.image = symbol
                 (window as? RetroAmpPanelWindow)?.refreshGlassRendering()
             }
-            play.toolTip = playLabel
         }
         play.isEnabled = !state.entries.isEmpty || state.active != nil
         stop.isEnabled = state.active != nil
@@ -1590,7 +1708,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         next.isEnabled = play.isEnabled
         seek.isEnabled = state.active?.duration != nil && state.phase != .failed && state.phase != .loading
         seek.maxValue = state.active?.duration ?? 1
-        seek.doubleValue = state.position
+        if !seek.isTrackingPointer { seek.doubleValue = state.position }
         let elapsedTitle = state.active?.duration.map { duration in
             showsRemainingTime ? "−" + time(max(0, duration - state.position)) : time(state.position)
         } ?? "—"
@@ -1608,8 +1726,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if elapsedChanged || durationChanged {
             (window as? RetroAmpPanelWindow)?.refreshGlassRendering()
         }
-        let classicMessage = (state.failure?.rawValue ?? sessionWarning).map(localized)
-        classicPlayer?.refresh(state, title: title.stringValue, message: classicMessage,
+        classicPlayer?.refresh(state, title: trackTitle, message: message,
                                time: elapsed.title, canSeek: seek.isEnabled,
                                equalizer: equalizer?.window?.isVisible == true,
                                playlist: playlist?.window?.isVisible == true)
@@ -1661,5 +1778,12 @@ private final class MileniAmpDockIconView: NSView {
         let source = CGRect(origin: .zero, size: size).insetBy(dx: size.width * 0.04, dy: size.height * 0.04)
         image.draw(in: bounds, from: source, operation: .sourceOver, fraction: 1, respectFlipped: true,
                    hints: [.interpolation: NSImageInterpolation.high])
+    }
+}
+
+@MainActor
+private final class GlassTransportButton: NSButton {
+    override var alignmentRectInsets: NSEdgeInsets {
+        isBordered ? super.alignmentRectInsets : NSEdgeInsets()
     }
 }

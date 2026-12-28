@@ -27,8 +27,9 @@ MileniAmp — нативний аудіоплеєр для macOS. Відтвор
 | ⇧⌘M | Перемкнути повний плеєр і мініплеєр |
 | ⇧⌘T | Відкрити керування скінами |
 
-- **Плейлист.** Додавайте файли й папки, перетягуйте треки для зміни порядку та імпортуйте M3U, M3U8 або PLS. Експорт доступний у M3U8 і PLS. Виконавець, альбом і назва треку мають різні відтінки в одному рядку. Наведіть курсор на рядок на 8 секунд, щоб переглянути доступні метадані.
+- **Плейлист.** Додавайте файли й папки, перетягуйте треки для зміни порядку та імпортуйте M3U, M3U8, PLS або CUE. CUE ділить один чи кілька аудіофайлів на окремі треки за індексами аркуша. Зберігайте CUE й аудіофайли, на які він посилається, в одній папці. Експорт доступний у M3U8 і PLS. Виконавець, альбом і назва треку мають різні відтінки в одному рядку. Наведіть курсор на рядок на 8 секунд, щоб переглянути доступні метадані.
 - **Відтворення.** Є перемішування, повтор, десятисмуговий еквалайзер із пресетами й профілями для аудіовиходів, а також перехід без паузи між сумісними треками. Після перезапуску натисніть **Відтворити**, щоб продовжити з попередньої позиції.
+- **Жанровий EQ.** Увімкніть еквалайзер, щоб застосовувати пресети за жанром із тегів альбому або CUE. Невідомий жанр використовує налаштування аудіовиходу. Ручний вибір пресету вимикає автоматичний режим. Його можна повернути через меню **Відтворення**. Регулятор **Preamp** працює окремо від гучності та пресетів.
 - **Папки та вікна.** Через **Файл → Автоплейлисти з папок** можна відкрити плейлист, що оновлюється зі вмістом вибраної папки. У Liquid Glass підсуньте панель до краю сусідньої, щоб з’єднати їх. Нижній правий кут найнижчої панелі змінює спільний масштаб, права й нижня межі плейлиста змінюють його розміри. Мініплеєр залишається поверх звичайних вікон. Подвійний клік по його фону повертає повний плеєр.
 
 Перевірені приклади аудіоформатів: MP3, FLAC, WAV і AIFF з PCM, AAC та ALAC у контейнері M4A. Сумісність залежить від кодека й параметрів файлу.
@@ -64,8 +65,9 @@ Choose the interface language from **MileniAmp → Language**. After you confirm
 | ⇧⌘M | Switch between the full player and the mini player |
 | ⇧⌘T | Open the skin manager |
 
-- **Playlist.** Add files and folders, drag tracks to reorder them, and import M3U, M3U8, or PLS playlists. Export to M3U8 or PLS. The artist, album, and track title appear in different shades on a single row. Hover over a row for 8 seconds to see available metadata.
+- **Playlist.** Add files and folders, drag tracks to reorder them, and import M3U, M3U8, PLS, or CUE playlists. CUE sheets split one or more audio files into individual tracks. Keep the CUE sheet and the referenced audio files in the same folder. Export to M3U8 or PLS. The artist, album, and track title appear in different shades on a single row. Hover over a row for 8 seconds to see available metadata.
 - **Playback.** Shuffle, repeat, a ten-band equalizer with presets and output profiles, and gapless playback between compatible tracks are available. After restarting, press **Play** to resume from the previous position.
+- **Genre EQ.** Turn on the equalizer to apply presets using album tags or CUE metadata. Albums with unknown genres use the output profile. Picking a preset manually switches off automatic EQ, which you can re-enable in the **Playback** menu. **Preamp** is independent of volume and presets.
 - **Folders and windows.** Use **File → Folder Playlists** to open a playlist that follows the contents of a selected folder. In Liquid Glass, drag a panel near the edge of another to dock them together. Drag the bottom-right corner of the lowest panel to scale the group, or drag the right and bottom edges of the playlist to resize it. The mini player stays above regular windows. Double-click its background to return to the full player.
 
 Tested audio samples include MP3, FLAC, PCM WAV and AIFF, and AAC and ALAC in M4A files. Compatibility depends on the codec and file settings.

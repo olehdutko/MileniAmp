@@ -14,6 +14,8 @@ public struct SavedSession: Codable, Equatable, Sendable {
     public var shuffle = false
     public var equalizer = EqualizerSettings.flat
     public var equalizerEnabled = false
+    public var automaticGenreEQ: Bool?
+    public var inputGain: Float?
     public var theme = "glass"
     public var visualizer = "spectrum"
     public var zoom = 1
@@ -52,7 +54,9 @@ public struct SavedSession: Codable, Equatable, Sendable {
         queue.map { saved in
             var entry = saved
             entry.requiresBookmark = true
-            if entry.bookmark == nil { entry.isUnavailable = true }
+            if entry.bookmark == nil && entry.cueFolderAccess == nil || entry.isUnavailable {
+                entry.isUnavailable = !entry.hasDirectCueAccess
+            }
             return entry
         }
     }
@@ -61,6 +65,7 @@ public struct SavedSession: Codable, Equatable, Sendable {
         guard schemaVersion == 1 else { throw SessionStore.StoreError.version }
         guard position.isFinite, position >= 0, volume.isFinite, balance.isFinite,
               (1...4).contains(zoom),
+              inputGain.map({ (-12...12).contains($0) }) ?? true,
               glassScale.map({ PanelScaling.isValid(CGFloat($0), minimum: PanelScaling.glassMinimum) && $0 <= 4 }) ?? true,
               glassPlaylistSize.map({ size in
                   [size.width, size.height].allSatisfy { $0.isFinite && $0 > 0 && $0 < 100_000 }
@@ -70,7 +75,7 @@ public struct SavedSession: Codable, Equatable, Sendable {
               queue.count <= 10_000,
               Set(queue.map(\.id)).count == queue.count,
               queue.allSatisfy({
-                  $0.url.isFileURL &&
+                  $0.url.isFileURL && ($0.cueTrack?.isValid ?? true) &&
                   ($0.duration.map { $0.isFinite && (0...Double(Int32.max)).contains($0) } ?? true)
               }),
               windows.values.allSatisfy({ panel in

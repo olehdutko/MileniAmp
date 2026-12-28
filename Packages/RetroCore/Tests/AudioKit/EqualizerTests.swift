@@ -96,3 +96,24 @@ private func renderImpulseWithEqualizer(_ settings: EqualizerSettings, enabled: 
     meter.record(output)
     return meter.take()
 }
+
+@MainActor
+@Test func genrePresetsKeepManualProfileAndPreamp() {
+    let backend = LocalAudioBackend()
+    let manual = EqualizerSettings(preamp: -3, gains: EqualizerSettings.flat.gains)!
+    backend.setEqualizer(manual, enabled: true)
+    backend.setInputGain(5)
+    backend.setGenrePreset(GenreEQPreset.matching("Symphonic Black Metal"))
+    #expect(backend.eqSettings == GenreEQPreset.metal.settings)
+    #expect(backend.manualEQSettings == manual)
+    #expect(backend.inputGain == 5)
+
+    backend.setGenrePreset(GenreEQPreset.matching("Jazz / Swing"))
+    #expect(backend.eqSettings == GenreEQPreset.jazz.settings)
+    backend.setGenrePreset(GenreEQPreset.matching("Uncategorized"))
+    #expect(backend.eqSettings == manual)
+    backend.automaticGenreEQ = false
+    backend.setGenrePreset(.classical)
+    #expect(backend.eqSettings == manual)
+    #expect(backend.inputGain == 5)
+}

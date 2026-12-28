@@ -4,6 +4,8 @@ public struct QueueEntry: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public let url: URL
     public var title: String?
+    public var cueTrack: CueTrack?
+    public var cueFolderAccess: CueFolderAccess?
     public var duration: TimeInterval?
     public var watchedFolderID: UUID?
     public var isUnavailable: Bool
@@ -12,11 +14,12 @@ public struct QueueEntry: Identifiable, Codable, Sendable, Equatable {
     public var requiresBookmark: Bool
 
     public init(id: UUID = UUID(), url: URL, title: String? = nil,
-                duration: TimeInterval? = nil, isUnavailable: Bool = false,
+                duration: TimeInterval? = nil, cueTrack: CueTrack? = nil, isUnavailable: Bool = false,
                 bookmark: Data? = nil, bookmarkHasSecurityScope: Bool? = nil, requiresBookmark: Bool = false) {
         self.id = id
         self.url = url
         self.title = title
+        self.cueTrack = cueTrack
         self.isUnavailable = isUnavailable
         self.bookmark = bookmark
         self.bookmarkHasSecurityScope = bookmarkHasSecurityScope

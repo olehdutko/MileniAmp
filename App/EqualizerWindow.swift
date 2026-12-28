@@ -3,24 +3,33 @@ import AudioKit
 import ThemeKit
 
 @MainActor
+func equalizerToggleTitle(isEnabled: Bool) -> String {
+    localized(isEnabled ? "eq.disable" : "eq.enabled")
+}
+
+@MainActor
 final class EqualizerWindow: NSWindowController {
     private let backend: LocalAudioBackend
     private let enabled = NSButton()
     private let presetPicker = NSPopUpButton()
-    private let save = NSButton()
-    private let remove = NSButton()
+    private let save = PresetIconButton()
+    private let remove = PresetIconButton()
     private let rangeLabel = NSTextField(labelWithString: "−12…+12 dB")
+    private var firstUserPresetIndex: Int { 2 + GenreEQPreset.allCases.count }
     private let peak = NSLevelIndicator()
     private let clip = NSTextField(labelWithString: "")
     private let clock = ContinuousClock()
     private var clipUntil: ContinuousClock.Instant?
     private weak var bandsView: NSStackView?
     private weak var toolbarView: GlassNativeRow?
-    private var glassControlPlate: NSView?
+    private var nativeRows: [GlassNativeRow] = []
+    private var bandLabels: [NSTextField] = []
+    private var bandDimensions: [(width: NSLayoutConstraint, height: NSLayoutConstraint, column: NSLayoutConstraint)] = []
     private var toolbarWidth: NSLayoutConstraint?
     private var glassTitleClearance: NSLayoutConstraint?
+    private var glassBottomClearance: NSLayoutConstraint?
     private var glassAppearance = false
-    private var sliders: [NSSlider] = []
+    private var sliders: [GlassSlider] = []
     private var readouts: [NSTextField] = []
     private var presets: EqualizerPresets?
     private weak var content: NSView?
@@ -61,6 +70,7 @@ final class EqualizerWindow: NSWindowController {
         self.content = content
         enabled.setButtonType(.switch)
         configureButton(enabled, key: "eq.enabled", action: #selector(toggleEQ))
+        enabled.setContentCompressionResistancePriority(.required, for: .horizontal)
         configureButton(save, key: "eq.save", action: #selector(savePreset))
         configureButton(remove, key: "eq.delete", action: #selector(deletePreset))
 
@@ -86,9 +96,15 @@ final class EqualizerWindow: NSWindowController {
                               accessibility: String(format: localized("eq.band"), Int(frequency)))
             }
         let bands = NSStackView(views: columns)
-        bands.distribution = .fillEqually
+        bands.distribution = .fill
+        let standardBand = columns[1].widthAnchor
+        NSLayoutConstraint.activate(columns.dropFirst(2).map { $0.widthAnchor.constraint(equalTo: standardBand) } +
+                                    [columns[0].widthAnchor.constraint(equalTo: standardBand, multiplier: 1.30)])
         bands.spacing = 3
         bandsView = bands
+        for slider in sliders { slider.rippleHost = bands }
+        let bandsRow = GlassNativeRow(controls: bands)
+        bandsRow.onScale = { [weak self] scale in self?.setBandFonts(scale: scale) }
 
         peak.levelIndicatorStyle = .continuousCapacity
         peak.minValue = 0
@@ -97,14 +113,26 @@ final class EqualizerWindow: NSWindowController {
         peak.criticalValue = 1
         peak.setAccessibilityLabel(localized("eq.peak"))
         peak.setAccessibilityIdentifier("eq.peak")
-        peak.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        let peakWidth = peak.widthAnchor.constraint(equalToConstant: 110)
+        peakWidth.isActive = true
         clip.textColor = .systemOrange
         clip.setAccessibilityIdentifier("eq.clip")
-        let footer = NSStackView(views: [rangeLabel, NSView(), clip, NSTextField(labelWithString: localized("eq.peak")), peak])
+        let peakLabel = NSTextField(labelWithString: localized("eq.peak"))
+        let footer = NSStackView(views: [rangeLabel, NSView(), clip, peakLabel, peak])
         footer.alignment = .centerY
         footer.spacing = 8
 
-        let layout = NSStackView(views: [toolbarRow, bands, footer])
+        let footerRow = GlassNativeRow(controls: footer)
+        footerRow.onScale = { [weak self, weak footer, weak peakLabel] scale in
+            let size = glassPointSize(13, scale: scale)
+            self?.rangeLabel.font = .monospacedDigitSystemFont(ofSize: size, weight: .regular)
+            self?.clip.font = .systemFont(ofSize: size, weight: .semibold)
+            peakLabel?.font = .systemFont(ofSize: size, weight: .medium)
+            peakWidth.constant = 110 * scale
+            footer?.spacing = max(4, 8 * scale)
+        }
+        nativeRows = [toolbarRow, bandsRow, footerRow]
+        let layout = NSStackView(views: nativeRows)
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 18
@@ -112,6 +140,7 @@ final class EqualizerWindow: NSWindowController {
         content.addSubview(layout)
         self.layout = layout
         glassTitleClearance = layout.topAnchor.constraint(equalTo: content.topAnchor, constant: 33)
+        glassBottomClearance = layout.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -17)
         let centered = layout.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         centered.priority = .defaultHigh
         let toolbarWidth = toolbarRow.widthAnchor.constraint(equalTo: layout.widthAnchor)
@@ -121,8 +150,8 @@ final class EqualizerWindow: NSWindowController {
             layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
             centered,
             toolbarWidth,
-            bands.widthAnchor.constraint(equalTo: layout.widthAnchor),
-            footer.widthAnchor.constraint(equalTo: layout.widthAnchor)
+            bandsRow.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            footerRow.widthAnchor.constraint(equalTo: layout.widthAnchor)
         ])
     }
 
@@ -135,16 +164,16 @@ final class EqualizerWindow: NSWindowController {
     }
 
     private func column(label: String, id: String, accessibility: String? = nil) -> NSStackView {
-        let slider = NSSlider(frame: NSRect(x: 0, y: 0, width: 26, height: 126))
+        let slider = GlassSlider(vertical: true, fillFromCenter: true)
         slider.minValue = Double(EqualizerSettings.gainRange.lowerBound)
         slider.maxValue = Double(EqualizerSettings.gainRange.upperBound)
         slider.isContinuous = true
         slider.target = self
-        slider.action = #selector(changeGains)
+        slider.action = #selector(changeSlider(_:))
         slider.setAccessibilityLabel(accessibility ?? label)
         slider.setAccessibilityIdentifier(id)
-        slider.widthAnchor.constraint(equalToConstant: 26).isActive = true
-        slider.heightAnchor.constraint(equalToConstant: 126).isActive = true
+        let width = slider.widthAnchor.constraint(equalToConstant: 26)
+        let height = slider.heightAnchor.constraint(equalToConstant: 126)
         sliders.append(slider)
 
         let readout = NSTextField(labelWithString: "")
@@ -156,27 +185,31 @@ final class EqualizerWindow: NSWindowController {
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 6
-        stack.widthAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+        let column = stack.widthAnchor.constraint(greaterThanOrEqualToConstant: 46)
+        NSLayoutConstraint.activate([width, height, column])
+        bandLabels.append(name)
+        bandDimensions.append((width, height, column))
         return stack
     }
 
     func setGlassAppearance(_ glass: Bool) {
         let accent = NSColor(srgbRed: 0.47, green: 0.80, blue: 1, alpha: 1)
-        for slider in sliders { slider.trackFillColor = glass ? accent : nil }
+        for slider in sliders { slider.usesGlass = glass }
         for readout in readouts { readout.textColor = glass ? accent : .labelColor }
-        if #available(macOS 26, *), glass, glassControlPlate == nil, let toolbarView, let layout {
-            glassControlPlate = GlassControlPlate(behind: toolbarView, in: layout)
-        }
-        glassControlPlate?.isHidden = !glass
-        layout?.spacing = glass ? 15 : 18
+        rangeLabel.textColor = glass ? .white : .secondaryLabelColor
         toolbarWidth?.constant = glass ? -52 : 0
         glassTitleClearance?.isActive = glass
-        if let toolbarView, let window = window as? RetroAmpPanelWindow {
-            window.placeNativeGlassRow(toolbarView, enabled: glass)
+        glassBottomClearance?.isActive = glass
+        if let window = window as? RetroAmpPanelWindow {
+            for row in nativeRows { window.placeNativeGlassRow(row, enabled: glass) }
         }
         if glassAppearance != glass {
-            if !glass { setToolbarFonts(scale: nil) }
             glassAppearance = glass
+            if !glass {
+                setToolbarFonts(scale: nil)
+                setBandFonts(scale: 1)
+                nativeRows.last?.onScale?(1)
+            }
             enabled.setButtonType(glass ? .pushOnPushOff : .switch)
             enabled.isBordered = !glass
             enabled.imagePosition = .imageLeading
@@ -186,36 +219,64 @@ final class EqualizerWindow: NSWindowController {
         updateEnableButtonAppearance()
         for (button, symbol) in [(save, "square.and.arrow.down"), (remove, "trash")] {
             button.bezelStyle = glass ? .rounded : .automatic
+            button.isBordered = !glass
+            button.imageScaling = glass ? .scaleNone : .scaleProportionallyDown
             button.image = glass ? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) : nil
             button.imagePosition = glass ? .imageOnly : .noImage
             button.toolTip = glass ? button.title : nil
         }
-        bandsView?.wantsLayer = true
-        bandsView?.layer?.backgroundColor = glass ? NSColor(srgbRed: 0.025, green: 0.08, blue: 0.15, alpha: 0.7).cgColor : nil
-        bandsView?.layer?.cornerRadius = glass ? 13 : 0
+    }
+
+    private func setBandFonts(scale: CGFloat) {
+        let room = min(1, max(0, (scale - 0.525) / 0.25))
+        let size = glassPointSize(11, scale: scale, minimum: 8)
+        layout?.spacing = glassAppearance ? 11 + 4 * room : 18
+        for (index, dimensions) in bandDimensions.enumerated() {
+            dimensions.width.constant = 26 * scale
+            dimensions.height.constant = (glassAppearance ? 94 + 26 * room : 126) * scale
+            dimensions.column.constant = 46 * scale
+            sliders[index].controlSize = scale < 0.85 ? .small : .regular
+            readouts[index].font = .monospacedDigitSystemFont(ofSize: size, weight: .medium)
+            bandLabels[index].font = .monospacedDigitSystemFont(ofSize: size, weight: .regular)
+            (bandLabels[index].superview as? NSStackView)?.spacing = 6 * scale
+        }
+        bandsView?.spacing = 3 * scale
     }
 
     private func setToolbarFonts(scale: CGFloat?) {
-        let size = scale.map { max(10, 13 * $0) } ?? NSFont.systemFontSize
+        let size = scale.map { glassPointSize(13, scale: $0) } ?? NSFont.systemFontSize
         let compact = size < 12
         for control in [enabled, presetPicker, save, remove] as [NSButton] {
             control.controlSize = compact ? .mini : .regular
             control.font = .systemFont(ofSize: size, weight: scale == nil ? .regular : .medium)
+            control.symbolConfiguration = scale.map(glassUtilitySymbol(at:))
         }
-        presetPicker.setContentCompressionResistancePriority(compact ? .defaultLow : .defaultHigh, for: .horizontal)
+        if let scale {
+            enabled.font = .systemFont(ofSize: size * 1.5, weight: .medium)
+            enabled.symbolConfiguration = .init(pointSize: glassPointSize(15, scale: scale) * 1.5, weight: .medium)
+            enabled.imageScaling = .scaleNone
+        } else {
+            enabled.imageScaling = .scaleProportionallyDown
+        }
+        presetPicker.cell?.lineBreakMode = .byTruncatingTail
+        presetPicker.setContentCompressionResistancePriority(scale == nil ? .defaultHigh : .defaultLow, for: .horizontal)
         toolbarView?.controls.spacing = scale.map { max(4, 8 * $0) } ?? 8
     }
 
     private func updateEnableButtonAppearance() {
+        let on = enabled.state == .on
+        let title = equalizerToggleTitle(isEnabled: on)
+        enabled.title = title
+        enabled.toolTip = title
+        enabled.setAccessibilityLabel(title)
         guard glassAppearance else {
             enabled.image = nil
             enabled.contentTintColor = nil
             enabled.setAccessibilityValue(nil)
             return
         }
-        let on = enabled.state == .on
         let symbol = NSImage(systemSymbolName: on ? "power.circle.fill" : "power.circle", accessibilityDescription: nil)
-        enabled.image = symbol?.withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
+        enabled.image = symbol
         enabled.contentTintColor = on ? NSColor(srgbRed: 0.55, green: 0.84, blue: 1, alpha: 1) : .secondaryLabelColor
         enabled.setAccessibilityValue(on ? 1 : 0)
     }
@@ -265,17 +326,18 @@ final class EqualizerWindow: NSWindowController {
     }
 
     private func changeGain(_ index: Int, _ gain: Float) {
+        guard sliders[index].isEnabled else { return }
         sliders[index].floatValue = gain
-        changeGains()
+        changeSlider(sliders[index])
     }
 
     private func presetMenu(includeToggle: Bool = false) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         if includeToggle {
-            let item = NSMenuItem(title: localized("eq.enabled"), action: #selector(toggleFromSkin), keyEquivalent: "")
+            let item = NSMenuItem(title: equalizerToggleTitle(isEnabled: backend.isEQEnabled),
+                                  action: #selector(toggleFromSkin), keyEquivalent: "")
             item.target = self
-            item.state = backend.isEQEnabled ? .on : .off
             menu.addItem(item)
             menu.addItem(.separator())
         }
@@ -309,17 +371,17 @@ final class EqualizerWindow: NSWindowController {
         enabled.state = backend.isEQEnabled ? .on : .off
         updateEnableButtonAppearance()
         let settings = backend.eqSettings
-        let gains = [settings.preamp] + settings.gains
+        let gains = [backend.inputGain] + settings.gains
         let available = [true] + backend.availableEQBands
         for index in sliders.indices {
             sliders[index].floatValue = gains[index]
-            sliders[index].isEnabled = available[index]
+            sliders[index].isEnabled = backend.isEQEnabled && available[index]
             sliders[index].toolTip = available[index] ? nil : localized("eq.bandUnavailable")
             readouts[index].stringValue = available[index] ? String(format: "%+.1f", gains[index]) : "—"
         }
-        graphics?.refresh(settings, enabled: backend.isEQEnabled, available: backend.availableEQBands)
+        graphics?.refresh(settings, inputGain: backend.inputGain, enabled: backend.isEQEnabled, available: backend.availableEQBands)
         save.isEnabled = presets != nil
-        remove.isEnabled = presetPicker.indexOfSelectedItem >= 2
+        remove.isEnabled = presetPicker.indexOfSelectedItem >= firstUserPresetIndex
         if let modernView {
             modernView.refreshEqualizer(gains: gains, enabled: backend.isEQEnabled, available: available)
             modernView.menu = presetMenu(includeToggle: true)
@@ -337,13 +399,21 @@ final class EqualizerWindow: NSWindowController {
     }
 
     @objc private func toggleEQ() {
-        backend.setEqualizer(backend.eqSettings, enabled: enabled.state == .on)
+        backend.setEqualizer(backend.manualEQSettings, enabled: enabled.state == .on)
         refresh()
     }
 
-    @objc private func changeGains() {
-        guard let settings = EqualizerSettings(preamp: sliders[0].floatValue,
+    @objc private func changeSlider(_ sender: GlassSlider) {
+        guard backend.isEQEnabled, sender.isEnabled else { return }
+        sender.showRippleDuringDrag()
+        if sender === sliders.first {
+            backend.setInputGain(sender.floatValue)
+            refresh()
+            return
+        }
+        guard let settings = EqualizerSettings(preamp: backend.eqSettings.preamp,
                                                 gains: sliders.dropFirst().map(\.floatValue)) else { return }
+        backend.automaticGenreEQ = false
         backend.setEqualizer(settings, enabled: backend.isEQEnabled)
         presetPicker.selectItem(at: 0)
         refresh()
@@ -352,6 +422,10 @@ final class EqualizerWindow: NSWindowController {
     private func populatePresets() {
         presetPicker.removeAllItems()
         presetPicker.addItems(withTitles: [localized("eq.edited"), localized("eq.flat")])
+        for preset in GenreEQPreset.allCases {
+            presetPicker.menu?.addItem(NSMenuItem(title: localized("eq.genre." + preset.rawValue),
+                                                   action: nil, keyEquivalent: ""))
+        }
         for preset in presets?.items ?? [] {
             presetPicker.menu?.addItem(NSMenuItem(title: preset.name, action: nil, keyEquivalent: ""))
         }
@@ -366,16 +440,30 @@ final class EqualizerWindow: NSWindowController {
     private func selectMatchingPreset() {
         let settings = backend.eqSettings
         let saved = presets?.items.firstIndex { $0.settings == settings }
-        presetPicker.selectItem(at: saved.map { $0 + 2 } ?? (settings == .flat ? 1 : 0))
+        let builtIn = GenreEQPreset.allCases.firstIndex { $0.settings == settings }
+        if backend.automaticGenreEQ, let builtIn {
+            presetPicker.selectItem(at: builtIn + 2)
+        } else {
+            presetPicker.selectItem(at: saved.map { $0 + firstUserPresetIndex } ??
+                                    builtIn.map { $0 + 2 } ?? (settings == .flat ? 1 : 0))
+        }
     }
 
     @objc private func selectPreset() {
         let index = presetPicker.indexOfSelectedItem
+        let settings: EqualizerSettings
         if index == 1 {
-            backend.setEqualizer(.flat, enabled: backend.isEQEnabled)
-        } else if let presets, presets.items.indices.contains(index - 2) {
-            backend.setEqualizer(presets.items[index - 2].settings, enabled: backend.isEQEnabled)
+            settings = .flat
+        } else if (2..<firstUserPresetIndex).contains(index) {
+            settings = GenreEQPreset.allCases[index - 2].settings
+        } else if let presets, presets.items.indices.contains(index - firstUserPresetIndex) {
+            settings = presets.items[index - firstUserPresetIndex].settings
+        } else {
+            selectMatchingPreset()
+            return
         }
+        backend.automaticGenreEQ = false
+        backend.setEqualizer(settings, enabled: backend.isEQEnabled)
         refresh()
     }
 
@@ -408,7 +496,7 @@ final class EqualizerWindow: NSWindowController {
 
     @objc private func deletePreset() {
         guard let window, let presets else { return }
-        let index = presetPicker.indexOfSelectedItem - 2
+        let index = presetPicker.indexOfSelectedItem - firstUserPresetIndex
         guard presets.items.indices.contains(index) else { return }
         let alert = NSAlert()
         alert.messageText = String(format: localized("eq.confirmDelete"), presets.items[index].name)
@@ -433,5 +521,34 @@ final class EqualizerWindow: NSWindowController {
         alert.messageText = localized(key)
         alert.addButton(withTitle: localized("ok"))
         alert.beginSheetModal(for: window)
+    }
+}
+
+@MainActor
+private final class PresetIconButton: NSButton {
+    override var wantsUpdateLayer: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !isBordered, imagePosition == .imageOnly, let configuration = symbolConfiguration,
+              let glyph = image?.withSymbolConfiguration(configuration),
+              let context = NSGraphicsContext.current?.cgContext else {
+            super.draw(dirtyRect)
+            return
+        }
+
+        let size = glyph.size
+        let origin = NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
+        let backing = convertToBacking(origin)
+        let aligned = convertFromBacking(NSPoint(x: backing.x.rounded(), y: backing.y.rounded()))
+        let rect = NSRect(origin: aligned, size: size)
+        context.saveGState()
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                   respectFlipped: true, hints: nil)
+        context.setBlendMode(.sourceIn)
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(rect)
+        context.endTransparencyLayer()
+        context.restoreGState()
     }
 }

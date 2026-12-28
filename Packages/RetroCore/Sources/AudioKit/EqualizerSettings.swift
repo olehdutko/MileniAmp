@@ -68,6 +68,41 @@ public struct EqualizerSettings: Equatable, Codable, Sendable {
     }
 }
 
+public enum GenreEQPreset: String, CaseIterable, Sendable {
+    case classical, jazz, rock, metal, pop, electronic, hipHop, reggae, acoustic
+
+    public var settings: EqualizerSettings {
+        // Original curves for MileniAmp's band centers. Leave room for boosted bands.
+        let bands: [Float] = switch self {
+        case .classical: [2, 1, 0, 0, 0, 0, 1, 2, 2, 1]
+        case .jazz: [2, 1, 0, 0, 1, 1, 1, 2, 1, 0]
+        case .rock: [3, 2, 0, -1, 0, 2, 3, 2, 1, 0]
+        case .metal: [3, 2, -1, -2, 0, 2, 3, 1, 0, -1]
+        case .pop: [-1, 1, 1, 2, 3, 2, 0, -1, 0, 0]
+        case .electronic: [4, 2, 0, -2, -1, 0, 2, 3, 2, 1]
+        case .hipHop: [4, 3, 0, -1, 1, 2, 1, 0, 0, -1]
+        case .reggae: [3, 3, 1, 0, -1, 1, 2, 0, -1, -1]
+        case .acoustic: [0, 1, 1, 0, 1, 2, 1, 1, 0, 0]
+        }
+        return EqualizerSettings(preamp: -(bands.max() ?? 0), gains: bands)!
+    }
+
+    public static func matching(_ genre: String) -> Self? {
+        let words = Set(genre.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        func includes(_ names: String...) -> Bool { names.contains { words.contains($0) } }
+        if includes("metal", "метал") { return .metal }
+        if includes("hiphop", "rap", "реп") || (words.contains("hip") && words.contains("hop")) { return .hipHop }
+        if includes("reggae", "ska", "регі", "реггі") { return .reggae }
+        if includes("electronic", "electronica", "edm", "techno", "house", "trance", "dance", "electro", "електроніка") { return .electronic }
+        if includes("classical", "baroque", "opera", "класика", "класична") { return .classical }
+        if includes("jazz", "swing", "джаз") { return .jazz }
+        if includes("rock", "punk", "grunge", "рок", "панк") { return .rock }
+        if includes("acoustic", "folk", "country", "акустика", "фолк") { return .acoustic }
+        if includes("pop", "поп") { return .pop }
+        return nil
+    }
+}
+
 public struct EqualizerPresets {
     public struct Preset: Codable, Equatable, Sendable {
         public let name: String

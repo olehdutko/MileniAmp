@@ -82,6 +82,7 @@
 "eq.showDrawer" = "Open equalizer drawer";
 "eq.hideDrawer" = "Close equalizer drawer";
 "eq.enabled" = "Enable EQ";
+"eq.disable" = "Disable EQ";
 "eq.preset" = "Preset";
 "eq.edited" = "Current settings";
 "eq.flat" = "Flat";
@@ -198,3 +199,16 @@
 "about.viewRelease" = "Open GitHub Releases";
 "about.ukraineMessage" = "Russia’s war against Ukraine has displaced families and left civilians in need of urgent help. If you can, donate to Stand by Ukraine to support humanitarian aid.";
 "about.donate" = "Donate to Stand by Ukraine";
+"playlist.cueExport" = "M3U8 and PLS cannot preserve CUE track boundaries. Keep the original CUE sheet to use these tracks elsewhere.";
+"eq.autoGenre" = "Automatic EQ by Album Genre";
+"eq.genre.classical" = "Classical";
+"eq.genre.jazz" = "Jazz";
+"eq.genre.rock" = "Rock";
+"eq.genre.metal" = "Metal";
+"eq.genre.pop" = "Pop";
+"eq.genre.electronic" = "Electronic";
+"eq.genre.hipHop" = "Hip-Hop";
+"eq.genre.reggae" = "Reggae";
+"eq.genre.acoustic" = "Acoustic";
+"player.tooltip.playlist" = "Show or hide the playlist";
+"player.tooltip.equalizer" = "Show or hide the equalizer";

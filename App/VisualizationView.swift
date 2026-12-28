@@ -3,6 +3,7 @@ import AudioKit
 import ThemeKit
 
 final class VisualizationView: NSView {
+    static let glassHeight: CGFloat = 70
     var mode = VisualizationMode.off {
         didSet {
             if oldValue != mode { clear() }

@@ -1,6 +1,7 @@
 import AVFAudio
 import AudioToolbox
 import Foundation
+import PlayerDomain
 
 @MainActor
 public final class LocalPlayback {
@@ -43,6 +44,7 @@ public final class LocalPlayback {
 
     private let engine: AVAudioEngine
     private let node = AVAudioPlayerNode()
+    private let gainStage = AVAudioUnitEQ(numberOfBands: 1)
     private let equalizer = AVAudioUnitEQ(numberOfBands: EqualizerSettings.frequencies.count)
     private let trackMixer = AVAudioMixerNode()
     private let meter = PeakMeter()
@@ -61,6 +63,7 @@ public final class LocalPlayback {
     }
     private var file: AVAudioFile?
     private var frameLength: AVAudioFramePosition = 0
+    private var fileStartFrame: AVAudioFramePosition = 0
     private var anchor: TimeInterval = 0
     private var sampleOrigin: AVAudioFramePosition = 0
     private var segmentEnd: AVAudioFramePosition = 0
@@ -68,6 +71,7 @@ public final class LocalPlayback {
         let file: AVAudioFile
         let url: URL
         let startsAt: AVAudioFramePosition
+        let range: Range<AVAudioFramePosition>
     }
     private var following: Following?
     private var reachedBoundary = false
@@ -83,6 +87,8 @@ public final class LocalPlayback {
     init(engine: AVAudioEngine) {
         self.engine = engine
         engine.attach(node)
+        engine.attach(gainStage)
+        gainStage.bands[0].bypass = true
         engine.attach(equalizer)
         engine.attach(trackMixer)
         EqualizerSettings.configure(equalizer)
@@ -93,29 +99,42 @@ public final class LocalPlayback {
         )
     }
 
-    public func open(_ url: URL) throws {
+    public func open(_ url: URL, cueTrack: CueTrack? = nil) throws {
         guard url.isFileURL else { throw PlaybackError.unsupportedAudio }
         let candidate = try AVAudioFile(forReading: url)
         let format = candidate.processingFormat
-        let length = candidate.length
-        guard length > 0, length <= Int64(UInt32.max),
-              format.sampleRate.isFinite, format.sampleRate > 0,
-              format.channelCount > 0 else {
+        guard let range = Self.playableFrames(in: candidate, cueTrack: cueTrack) else {
             throw PlaybackError.unsupportedAudio
         }
 
         cancelSegment()
         engine.stop()
-        describe(candidate, url: url)
+        describe(candidate, url: url, range: range)
         reconnect(format)
         storedPosition = 0
         state = .ready
     }
 
-    private func describe(_ file: AVAudioFile, url: URL) {
+    private static func playableFrames(in file: AVAudioFile, cueTrack: CueTrack?) -> Range<AVAudioFramePosition>? {
+        let length = file.length
+        let rate = file.processingFormat.sampleRate
+        guard length > 0, length <= Int64(UInt32.max), rate.isFinite, rate > 0,
+              file.processingFormat.channelCount > 0 else { return nil }
+        guard let cueTrack else { return 0..<length }
+        guard cueTrack.isValid else { return nil }
+        func pcmFrame(_ cueFrame: Int64) -> AVAudioFramePosition {
+            Int64(min(Double(length), (Double(cueFrame) * (rate / 75)).rounded()))
+        }
+        let start = pcmFrame(cueTrack.startFrame)
+        let end = cueTrack.endFrame.map(pcmFrame) ?? length
+        return start < end ? start..<end : nil
+    }
+
+    private func describe(_ file: AVAudioFile, url: URL, range: Range<AVAudioFramePosition>) {
         self.file = file
         self.url = url
-        frameLength = file.length
+        fileStartFrame = range.lowerBound
+        frameLength = range.upperBound - range.lowerBound
         let format = file.processingFormat
         duration = Double(frameLength) / format.sampleRate
         fileInfo = FileInfo(sampleRate: format.sampleRate, channelCount: format.channelCount,
@@ -178,6 +197,7 @@ public final class LocalPlayback {
         url = nil
         duration = 0
         frameLength = 0
+        fileStartFrame = 0
         state = .empty
     }
 
@@ -194,6 +214,11 @@ public final class LocalPlayback {
             state = .paused
         }
         if wasPlaying { try play() }
+    }
+
+    public func setInputGain(_ decibels: Float) {
+        guard decibels.isFinite else { return }
+        gainStage.globalGain = min(max(decibels, -12), 12)
     }
 
     public func setVolume(_ volume: Double) {
@@ -244,9 +269,11 @@ public final class LocalPlayback {
             hasTap = false
         }
         engine.disconnectNodeOutput(node)
+        engine.disconnectNodeOutput(gainStage)
         engine.disconnectNodeOutput(equalizer)
         engine.disconnectNodeOutput(trackMixer)
-        engine.connect(node, to: equalizer, format: format)
+        engine.connect(node, to: gainStage, format: format)
+        engine.connect(gainStage, to: equalizer, format: format)
         engine.connect(equalizer, to: trackMixer, format: format)
         engine.connect(trackMixer, to: engine.mainMixerNode, format: nil)
         applyEqualizer()
@@ -290,7 +317,7 @@ public final class LocalPlayback {
         sampleOrigin = 0
         segmentEnd = frameLength - startFrame
         scheduled = true
-        schedule(file, from: startFrame, count: segmentEnd, origin: sampleOrigin)
+        schedule(file, from: fileStartFrame + startFrame, count: segmentEnd, origin: sampleOrigin)
     }
 
     private func schedule(_ file: AVAudioFile, from startFrame: AVAudioFramePosition,
@@ -320,13 +347,13 @@ public final class LocalPlayback {
         if !notified { onEnd?() }
     }
 
-    func enqueueFollowing(_ url: URL) -> Bool {
+    func enqueueFollowing(_ url: URL, cueTrack: CueTrack? = nil) -> Bool {
         guard state == .playing, scheduled, following == nil, let file,
               let candidate = try? AVAudioFile(forReading: url),
-              candidate.length > 0, candidate.length <= Int64(UInt32.max),
-              candidate.processingFormat.isEqual(file.processingFormat) else { return false }
-        following = Following(file: candidate, url: url, startsAt: segmentEnd)
-        schedule(candidate, from: 0, count: candidate.length, origin: segmentEnd)
+              candidate.processingFormat.isEqual(file.processingFormat),
+              let range = Self.playableFrames(in: candidate, cueTrack: cueTrack) else { return false }
+        following = Following(file: candidate, url: url, startsAt: segmentEnd, range: range)
+        schedule(candidate, from: range.lowerBound, count: range.upperBound - range.lowerBound, origin: segmentEnd)
         return true
     }
 
@@ -334,7 +361,7 @@ public final class LocalPlayback {
         guard reachedBoundary, let following else { return false }
         self.following = nil
         reachedBoundary = false
-        describe(following.file, url: following.url)
+        describe(following.file, url: following.url, range: following.range)
         sampleOrigin = following.startsAt
         segmentEnd = sampleOrigin + frameLength
         storedPosition = 0

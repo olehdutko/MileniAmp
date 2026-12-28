@@ -84,6 +84,33 @@ import Testing
     #expect(throws: (any Error).self) { try invalid.openPlaybackAccess() }
 }
 
+@Test func restoresCueSourceWhenTheFileIsAlreadyReadable() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("album.flac")
+    try Data("fixture".utf8).write(to: file)
+
+    let cue = CueTrack(index: 7, startFrame: 160_347, endFrame: 190_072)
+    let missingFile = directory.appendingPathComponent("missing.flac")
+    var snapshot = SavedSession()
+    snapshot.queue = [
+        QueueEntry(url: file, cueTrack: cue, isUnavailable: true),
+        QueueEntry(url: file, cueTrack: cue, isUnavailable: true,
+                   bookmark: Data("invalid bookmark".utf8), bookmarkHasSecurityScope: true),
+        QueueEntry(url: missingFile, cueTrack: cue)
+    ]
+
+    let restored = snapshot.restoredQueue
+    for entry in restored.prefix(2) {
+        #expect(!entry.isUnavailable)
+        #expect(entry.cueTrack == cue)
+        #expect(try entry.openPlaybackAccess().url == file)
+    }
+    let missing = try #require(restored.last)
+    #expect(missing.isUnavailable)
+    #expect(throws: (any Error).self) { try missing.openPlaybackAccess() }
+}
+
 private func temporaryDirectory() throws -> URL {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

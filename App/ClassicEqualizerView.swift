@@ -45,13 +45,16 @@ final class ClassicEqualizerView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func refresh(_ settings: EqualizerSettings, enabled: Bool, available: [Bool]) {
-        let gains = [settings.preamp] + settings.gains
+    func refresh(_ settings: EqualizerSettings, inputGain: Float, enabled: Bool, available: [Bool]) {
+        let gains = [inputGain] + settings.gains
         for (index, control) in controls.enumerated() {
             if !control.tracking { control.floatValue = gains[index] }
-            control.isEnabled = index == 0 || available[index - 1]
+            control.isEnabled = enabled && (index == 0 || available[index - 1])
         }
         let x = enabled ? 69 : 10
+        let title = equalizerToggleTitle(isEnabled: enabled)
+        enable.toolTip = title
+        enable.setAccessibilityLabel(title)
         enable.setAccessibilityValue(enabled ? 1 : 0)
         images(enable, source: NSRect(x: x, y: 119, width: 26, height: 12), pressed: NSPoint(x: x + 118, y: 119))
         needsDisplay = true
