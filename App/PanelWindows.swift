@@ -985,7 +985,7 @@ final class GlassControlPlate: NSView {
 @MainActor
 final class GlassPanelShell: NSView {
     enum Shape {
-        case panel, capsule
+        case panel, chamfered
     }
 
     var shape: Shape = .panel {
@@ -1002,9 +1002,16 @@ final class GlassPanelShell: NSView {
         case .panel:
             guard rect.width > 224, rect.height > 145 else { return }
             outline = panelOutline(in: rect)
-        case .capsule:
-            let radius = min(rect.width, rect.height) / 2
-            outline = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        case .chamfered:
+            let cut = min(16, min(rect.width, rect.height) / 2)
+            outline = NSBezierPath()
+            outline.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            outline.line(to: CGPoint(x: rect.maxX - cut, y: rect.maxY))
+            outline.line(to: CGPoint(x: rect.maxX, y: rect.maxY - cut))
+            outline.line(to: CGPoint(x: rect.maxX, y: rect.minY))
+            outline.line(to: CGPoint(x: rect.minX + cut, y: rect.minY))
+            outline.line(to: CGPoint(x: rect.minX, y: rect.minY + cut))
+            outline.close()
         }
 
         let highlight = NSColor(srgbRed: 0.25, green: 0.44, blue: 0.67, alpha: 0.97)

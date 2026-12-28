@@ -30,12 +30,13 @@ final class MiniPlayer: NSWindowController {
         content.onDoubleClick = { [weak self] in self?.onShowFullPlayer?() }
         panel.contentView = content
         let shell = GlassPanelShell(frame: content.bounds)
-        shell.shape = .capsule
+        shell.shape = .chamfered
         shell.autoresizingMask = [.width, .height]
         content.addSubview(shell)
 
         track.font = NSFont(name: "Menlo-Bold", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .semibold)
         track.textColor = ThemePalette.glass.foreground.appKit
+        track.alignment = .center
         track.lineBreakMode = .byTruncatingTail
         track.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         track.setAccessibilityIdentifier("mini.track")
