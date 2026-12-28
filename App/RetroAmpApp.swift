@@ -419,6 +419,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         shuffle.setButtonType(.switch)
         shuffle.title = localized("shuffle")
+        shuffle.setAccessibilityLabel(localized("shuffle"))
+        shuffle.setAccessibilityIdentifier("player.shuffle")
+        shuffle.setAccessibilityRole(.checkBox)
         shuffle.target = self
         shuffle.action = #selector(toggleShuffle)
         repeatMode.addItems(withTitles: Player.RepeatMode.allCases.map { localized("repeat." + $0.rawValue) })
@@ -1040,6 +1043,12 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.toolTip = glass ? label : nil
             button.contentTintColor = glass ? palette.foreground.appKit : nil
         }
+        shuffle.setButtonType(glass ? .pushOnPushOff : .switch)
+        shuffle.bezelStyle = glass ? .rounded : .automatic
+        shuffle.image = glass ? NSImage(systemSymbolName: "shuffle", accessibilityDescription: nil) : nil
+        shuffle.imagePosition = glass ? .imageOnly : .imageLeading
+        shuffle.toolTip = glass ? localized("shuffle") : nil
+        shuffle.contentTintColor = nil
         play.bezelColor = glass ? palette.playing.appKit : palette.accent.appKit
         play.contentTintColor = glass ? palette.playing.appKit : nil
         let sliders = [seek, volume, balance]
@@ -1161,6 +1170,11 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         shuffle.state = state.shuffleEnabled ? .on : .off
+        if themeID == "glass" {
+            let tint = (state.shuffleEnabled ? palette.accent : palette.foreground).appKit
+            if shuffle.contentTintColor != tint { shuffle.contentTintColor = tint }
+        }
+        shuffle.setAccessibilityValue(state.shuffleEnabled ? 1 : 0)
         repeatMode.selectItem(at: Player.RepeatMode.allCases.firstIndex(of: state.repeatMode) ?? 0)
     }
 

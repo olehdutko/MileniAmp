@@ -13,6 +13,14 @@ final class RetroAmpUITests: XCTestCase {
         XCTAssertTrue(player.buttons["player.open"].isHittable)
         XCTAssertFalse(player.buttons["player.playPause"].isEnabled)
 
+        let shuffle = player.checkBoxes["player.shuffle"]
+        XCTAssertTrue(shuffle.isHittable)
+        XCTAssertEqual(shuffle.label, "Shuffle")
+        shuffle.click()
+        XCTAssertEqual(shuffle.value as? Int, 1)
+        shuffle.click()
+        XCTAssertEqual(shuffle.value as? Int, 0)
+
         // Exercise the keyboard routes through the actual menu and window system.
         app.typeKey("l", modifierFlags: .command)
         let playlist = app.windows["Playlist"]
