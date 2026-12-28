@@ -15,7 +15,7 @@ final class EqualizerWindow: NSWindowController {
     private let clock = ContinuousClock()
     private var clipUntil: ContinuousClock.Instant?
     private weak var bandsView: NSStackView?
-    private weak var toolbarView: NSStackView?
+    private weak var toolbarView: GlassNativeRow?
     private var glassControlPlate: NSView?
     private var toolbarWidth: NSLayoutConstraint?
     private var glassTitleClearance: NSLayoutConstraint?
@@ -73,7 +73,9 @@ final class EqualizerWindow: NSWindowController {
         let toolbar = NSStackView(views: [enabled, NSView(), presetPicker, save, remove])
         toolbar.alignment = .centerY
         toolbar.spacing = 8
-        toolbarView = toolbar
+        let toolbarRow = GlassNativeRow(controls: toolbar)
+        toolbarRow.onScale = { [weak self] scale in self?.setToolbarFonts(scale: scale) }
+        toolbarView = toolbarRow
 
         let columns = [column(label: localized("eq.preamp"), id: "eq.preamp")] +
             EqualizerSettings.frequencies.enumerated().map { index, frequency in
@@ -102,7 +104,7 @@ final class EqualizerWindow: NSWindowController {
         footer.alignment = .centerY
         footer.spacing = 8
 
-        let layout = NSStackView(views: [toolbar, bands, footer])
+        let layout = NSStackView(views: [toolbarRow, bands, footer])
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 18
@@ -112,7 +114,7 @@ final class EqualizerWindow: NSWindowController {
         glassTitleClearance = layout.topAnchor.constraint(equalTo: content.topAnchor, constant: 33)
         let centered = layout.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         centered.priority = .defaultHigh
-        let toolbarWidth = toolbar.widthAnchor.constraint(equalTo: layout.widthAnchor)
+        let toolbarWidth = toolbarRow.widthAnchor.constraint(equalTo: layout.widthAnchor)
         self.toolbarWidth = toolbarWidth
         NSLayoutConstraint.activate([
             layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
@@ -169,7 +171,11 @@ final class EqualizerWindow: NSWindowController {
         layout?.spacing = glass ? 15 : 18
         toolbarWidth?.constant = glass ? -52 : 0
         glassTitleClearance?.isActive = glass
+        if let toolbarView, let window = window as? RetroAmpPanelWindow {
+            window.placeNativeGlassRow(toolbarView, enabled: glass)
+        }
         if glassAppearance != glass {
+            if !glass { setToolbarFonts(scale: nil) }
             glassAppearance = glass
             enabled.setButtonType(glass ? .pushOnPushOff : .switch)
             enabled.isBordered = !glass
@@ -187,6 +193,17 @@ final class EqualizerWindow: NSWindowController {
         bandsView?.wantsLayer = true
         bandsView?.layer?.backgroundColor = glass ? NSColor(srgbRed: 0.025, green: 0.08, blue: 0.15, alpha: 0.7).cgColor : nil
         bandsView?.layer?.cornerRadius = glass ? 13 : 0
+    }
+
+    private func setToolbarFonts(scale: CGFloat?) {
+        let size = scale.map { max(10, 13 * $0) } ?? NSFont.systemFontSize
+        let compact = size < 12
+        for control in [enabled, presetPicker, save, remove] as [NSButton] {
+            control.controlSize = compact ? .mini : .regular
+            control.font = .systemFont(ofSize: size, weight: scale == nil ? .regular : .medium)
+        }
+        presetPicker.setContentCompressionResistancePriority(compact ? .defaultLow : .defaultHigh, for: .horizontal)
+        toolbarView?.controls.spacing = scale.map { max(4, 8 * $0) } ?? 8
     }
 
     private func updateEnableButtonAppearance() {

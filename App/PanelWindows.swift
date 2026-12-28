@@ -26,6 +26,14 @@ final class RetroAmpPanelWindow: NSWindow {
         zoomView?.onResize?(event, resizeLocation(event, in: self))
     }
 
+    func refreshGlassRendering() {
+        (contentView as? PanelZoomView)?.scheduleGlassRedraw()
+    }
+
+    func placeNativeGlassRow(_ row: GlassNativeRow, enabled: Bool) {
+        (contentView as? PanelZoomView)?.placeNativeRow(row, enabled: enabled)
+    }
+
     override func miniaturize(_ sender: Any?) {
         guard styleMask.contains(.miniaturizable) else { return }
         super.miniaturize(sender)
@@ -962,6 +970,8 @@ private final class PanelZoomView: NSView {
     private let shell = GlassPanelShell(frame: .zero)
     private let windowControls = NSStackView()
     private let allowsMinimize: Bool
+    private var glassRedrawScheduled = false
+    private var nativeRows: [GlassNativeRow] = []
     var glass = false {
         didSet {
             shell.isHidden = !glass
@@ -970,6 +980,11 @@ private final class PanelZoomView: NSView {
             handle.isHidden = glass
             updatePlaylistEdges()
             updateContentFrame()
+            if glass {
+                scheduleGlassRedraw()
+            } else if oldValue, let window {
+                applyRasterScale(window.backingScaleFactor)
+            }
         }
     }
     private var background: NSColor?
@@ -998,7 +1013,10 @@ private final class PanelZoomView: NSView {
         didSet { updateContentFrame() }
     }
     var zoom: CGFloat = 1 {
-        didSet { updateContentFrame() }
+        didSet {
+            updateContentFrame()
+            if oldValue != zoom { scheduleGlassRedraw() }
+        }
     }
 
     init(content: NSView, allowsMinimize: Bool) {
@@ -1021,10 +1039,13 @@ private final class PanelZoomView: NSView {
             ("minus", "classic.minimize", #selector(minimizeGlassWindow), "glass.minimize"),
             ("xmark", "classic.close", #selector(closeGlassWindow), "glass.close")
         ] where allowsMinimize || id != "glass.minimize" {
-            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: localized(label))
-                                  ?? NSImage(), target: self, action: action)
+            let button: NSButton = id == "glass.close" ? GlassCloseButton() : NSButton()
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: localized(label))
+            button.imagePosition = .imageOnly
+            button.target = self
+            button.action = action
             button.isBordered = false
-            button.contentTintColor = NSColor(srgbRed: 0.71, green: 0.86, blue: 1, alpha: 1)
+            button.contentTintColor = GlassCloseButton.normalColor
             button.toolTip = localized(label)
             button.setAccessibilityLabel(localized(label))
             button.setAccessibilityIdentifier(id)
@@ -1104,6 +1125,69 @@ private final class PanelZoomView: NSView {
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         updateContentFrame()
+        if !nativeRows.isEmpty { scheduleGlassRedraw() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        scheduleGlassRedraw()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        scheduleGlassRedraw()
+    }
+
+    func placeNativeRow(_ row: GlassNativeRow, enabled: Bool) {
+        let index = nativeRows.firstIndex { $0 === row }
+        if enabled, index == nil {
+            nativeRows.append(row)
+            row.moveControls(to: self)
+            scheduleGlassRedraw()
+        } else if !enabled, let index {
+            row.moveControls(to: nil)
+            nativeRows.remove(at: index)
+        }
+    }
+
+    func scheduleGlassRedraw() {
+        guard glass, !glassRedrawScheduled else { return }
+        glassRedrawScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.glassRedrawScheduled = false
+            guard self.glass, let window = self.window else { return }
+            for row in self.nativeRows { row.prepareLayout(for: self.zoom) }
+            // Native controls can create their text and symbol layers during layout.
+            self.layoutSubtreeIfNeeded()
+            for row in self.nativeRows {
+                row.alignControls(in: self)
+                row.controls.layoutSubtreeIfNeeded()
+            }
+            // The wrapper scales logical points before they reach the display.
+            let density = window.backingScaleFactor
+            self.applyRasterScale(density * self.zoom, nativeScale: density)
+        }
+    }
+
+    private func applyRasterScale(_ scale: CGFloat, nativeScale: CGFloat? = nil) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        updateRasterScale(scale, in: scaledCoordinates)
+        if let nativeScale {
+            for row in nativeRows { updateRasterScale(nativeScale, in: row.controls) }
+        }
+    }
+
+    private func updateRasterScale(_ scale: CGFloat, in view: NSView) {
+        if #available(macOS 26.0, *), view is GlassControlPlate { return }
+        if let layer = view.layer, abs(layer.contentsScale - scale) > 0.001 {
+            layer.contentsScale = scale
+            view.needsDisplay = true
+            layer.setNeedsDisplay()
+        }
+        for child in view.subviews { updateRasterScale(scale, in: child) }
     }
 
     private func updateContentFrame() {
@@ -1130,6 +1214,99 @@ private final class PanelZoomView: NSView {
                                       y: max(0, logicalSize.height - 25), width: controlsWidth, height: 21)
         content.needsLayout = true
         content.needsDisplay = true
+    }
+}
+
+@MainActor
+final class GlassNativeRow: NSView {
+    let controls: NSStackView
+    var onScale: ((CGFloat) -> Void)?
+    var onWidth: ((CGFloat) -> Void)?
+    private var embeddedConstraints: [NSLayoutConstraint] = []
+    private lazy var overlayHeight = heightAnchor.constraint(equalToConstant: 24)
+    private lazy var overlayWidth = widthAnchor.constraint(equalToConstant: 0)
+    private let sizeToControls: Bool
+    private var appliedScale: CGFloat?
+
+    init(controls: NSStackView, sizeToControls: Bool = false) {
+        self.controls = controls
+        self.sizeToControls = sizeToControls
+        super.init(frame: .zero)
+        moveControls(to: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func moveControls(to surface: NSView?) {
+        NSLayoutConstraint.deactivate(embeddedConstraints)
+        embeddedConstraints = []
+        controls.removeFromSuperview()
+        overlayHeight.isActive = surface != nil
+        overlayWidth.isActive = surface != nil && sizeToControls
+        appliedScale = nil
+        if let surface {
+            controls.translatesAutoresizingMaskIntoConstraints = true
+            surface.addSubview(controls)
+        } else {
+            controls.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(controls)
+            embeddedConstraints = [
+                controls.leadingAnchor.constraint(equalTo: leadingAnchor),
+                controls.trailingAnchor.constraint(equalTo: trailingAnchor),
+                controls.topAnchor.constraint(equalTo: topAnchor),
+                controls.bottomAnchor.constraint(equalTo: bottomAnchor)
+            ]
+            NSLayoutConstraint.activate(embeddedConstraints)
+        }
+    }
+
+    func invalidateOverlaySize() {
+        appliedScale = nil
+    }
+
+    func prepareLayout(for scale: CGFloat) {
+        guard appliedScale != scale else { return }
+        appliedScale = scale
+        onScale?(scale)
+        let size = controls.fittingSize
+        overlayHeight.constant = ceil(size.height / scale)
+        if sizeToControls { overlayWidth.constant = ceil(size.width / scale) }
+    }
+
+    func alignControls(in surface: NSView) {
+        let target = surface.backingAlignedRect(convert(bounds, to: surface), options: .alignAllEdgesNearest)
+        onWidth?(target.width)
+        controls.frame = target
+    }
+}
+
+@MainActor
+private final class GlassCloseButton: NSButton {
+    static let normalColor = NSColor(srgbRed: 0.71, green: 0.86, blue: 1, alpha: 1)
+    private var area: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard area == nil else { return }
+        let tracking = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeAlways],
+                                      owner: self, userInfo: nil)
+        addTrackingArea(tracking)
+        area = tracking
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        contentTintColor = .systemRed
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        contentTintColor = Self.normalColor
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        contentTintColor = Self.normalColor
     }
 }
 

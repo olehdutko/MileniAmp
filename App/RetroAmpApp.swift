@@ -116,11 +116,15 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let trackDisplay = NSStackView()
     private let status = NSTextField(labelWithString: "")
     private let glassStatus = NSTextField(labelWithString: "")
+    private weak var glassStatusRow: GlassNativeRow?
     private let glassHeader = NSView()
     private var glassHeaderClearance: NSLayoutConstraint?
     private var glassTrackHeight: NSLayoutConstraint?
     private let elapsed = NSButton()
     private let total = NSTextField(labelWithString: "")
+    private weak var elapsedRow: GlassNativeRow?
+    private weak var durationRow: GlassNativeRow?
+    private var elapsedMinimumWidth: NSLayoutConstraint?
     private let seek = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let volume = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let play = NSButton()
@@ -130,6 +134,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let balance = NSSlider(value: 0, minValue: -1, maxValue: 1, target: nil, action: nil)
     private let shuffle = NSButton()
     private let repeatMode = NSPopUpButton()
+    private weak var playbackOptionsRow: GlassNativeRow?
     private var showsRemainingTime = false
 
     static func main() {
@@ -597,8 +602,13 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         elapsed.target = self
         elapsed.action = #selector(toggleTimeMode)
         elapsed.setAccessibilityLabel(localized("timeMode"))
-        elapsed.widthAnchor.constraint(greaterThanOrEqualToConstant: 58).isActive = true
+        elapsed.setAccessibilityIdentifier("player.elapsed")
+        let elapsedWidth = elapsed.widthAnchor.constraint(greaterThanOrEqualToConstant: 58)
+        elapsedWidth.isActive = true
+        elapsedMinimumWidth = elapsedWidth
+        total.setAccessibilityIdentifier("player.duration")
         total.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        total.alignment = .right
         total.textColor = .secondaryLabelColor
 
         configure(play, "play", action: #selector(togglePlayback), id: "player.playPause")
@@ -637,10 +647,25 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         shuffle.action = #selector(toggleShuffle)
         repeatMode.addItems(withTitles: Player.RepeatMode.allCases.map { localized("repeat." + $0.rawValue) })
         repeatMode.setAccessibilityLabel(localized("repeat"))
+        repeatMode.setAccessibilityIdentifier("player.repeat")
         repeatMode.target = self
         repeatMode.action = #selector(selectRepeat)
 
-        let timeRow = NSStackView(views: [elapsed, seek, total])
+        let elapsedRow = GlassNativeRow(controls: NSStackView(views: [elapsed]), sizeToControls: true)
+        elapsedRow.onScale = { [weak self] scale in
+            guard let self else { return }
+            let font = Self.glassTimeFont(scale: scale)
+            self.elapsed.controlSize = font.pointSize < 12 ? .mini : .regular
+            self.elapsed.font = font
+            elapsedWidth.constant = max(39, 58 * scale)
+        }
+        let durationRow = GlassNativeRow(controls: NSStackView(views: [total]), sizeToControls: true)
+        durationRow.onScale = { [weak self] scale in
+            self?.total.font = Self.glassTimeFont(scale: scale)
+        }
+        self.elapsedRow = elapsedRow
+        self.durationRow = durationRow
+        let timeRow = NSStackView(views: [elapsedRow, seek, durationRow])
         timeRow.spacing = 10
         timeRow.alignment = .centerY
         let controls = NSStackView(views: [
@@ -658,9 +683,16 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                          (next, "forward.end.fill"), (openButton, "eject.fill"),
                          (playlistButton, "music.note.list"), (eqButton, "slider.vertical.3")]
 
+        let playbackOptions = NSStackView(views: [shuffle, repeatMode])
+        playbackOptions.alignment = .centerY
+        playbackOptions.spacing = 8
+        let playbackRow = GlassNativeRow(controls: playbackOptions, sizeToControls: true)
+        playbackRow.onScale = { [weak self] scale in self?.setPlaybackOptionFonts(scale: scale) }
+        playbackOptionsRow = playbackRow
         let options = NSStackView(views: [
             NSTextField(labelWithString: localized("volume")), volume,
-            NSTextField(labelWithString: localized("balance")), balance, NSView(), shuffle, repeatMode
+            NSTextField(labelWithString: localized("balance")), balance,
+            NSView(), playbackRow
         ])
         options.spacing = 8
         options.alignment = .centerY
@@ -696,10 +728,18 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         logo.image = appIcon
         logo.imageScaling = .scaleProportionallyUpOrDown
         logo.setAccessibilityElement(false)
+        let statusControls = NSStackView(views: [NSView(), glassStatus])
+        statusControls.alignment = .centerY
+        statusControls.spacing = 0
+        let statusRow = GlassNativeRow(controls: statusControls)
+        statusRow.onScale = { [weak self] scale in
+            self?.glassStatus.font = .monospacedSystemFont(ofSize: max(10, 12 * scale), weight: .medium)
+        }
+        glassStatusRow = statusRow
         glassHeader.isHidden = true
         glassHeader.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(glassHeader)
-        for view in [logo, glassStatus] {
+        for view in [logo, statusRow] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glassHeader.addSubview(view)
         }
@@ -712,9 +752,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             logo.centerYAnchor.constraint(equalTo: glassHeader.centerYAnchor),
             logo.widthAnchor.constraint(equalTo: glassHeader.heightAnchor),
             logo.heightAnchor.constraint(equalTo: glassHeader.heightAnchor),
-            glassStatus.trailingAnchor.constraint(equalTo: glassHeader.trailingAnchor),
-            glassStatus.topAnchor.constraint(equalTo: glassHeader.topAnchor, constant: 6),
-            glassStatus.leadingAnchor.constraint(greaterThanOrEqualTo: logo.trailingAnchor, constant: 12)
+            statusRow.trailingAnchor.constraint(equalTo: glassHeader.trailingAnchor),
+            statusRow.topAnchor.constraint(equalTo: glassHeader.topAnchor, constant: 6),
+            statusRow.leadingAnchor.constraint(equalTo: logo.trailingAnchor, constant: 12)
         ])
         glassHeaderClearance = layout.topAnchor.constraint(greaterThanOrEqualTo: glassHeader.bottomAnchor, constant: 5)
         glassTrackHeight = trackDisplay.heightAnchor.constraint(greaterThanOrEqualToConstant: 43)
@@ -800,6 +840,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             $0.repeatMode = mode
             return []
         }
+        (window as? RetroAmpPanelWindow)?.refreshGlassRendering()
     }
 
     @objc private func findInQueue() { queueBrowser.open() }
@@ -1383,6 +1424,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panels.setBackground(palette.panel.appKit, for: .playlist)
         title.textColor = palette.foreground.appKit
         glassHeader.isHidden = !glass
+        if let glassStatusRow, let window = window as? RetroAmpPanelWindow {
+            window.placeNativeGlassRow(glassStatusRow, enabled: glass)
+        }
         glassHeaderClearance?.isActive = glass
         glassTrackHeight?.isActive = glass
         status.isHidden = glass
@@ -1416,11 +1460,25 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         shuffle.imagePosition = glass ? .imageOnly : .imageLeading
         shuffle.toolTip = glass ? localized("shuffle") : nil
         shuffle.contentTintColor = nil
+        if let playbackOptionsRow, let window = window as? RetroAmpPanelWindow {
+            window.placeNativeGlassRow(playbackOptionsRow, enabled: glass)
+            if !glass { setPlaybackOptionFonts(scale: nil) }
+        }
         play.bezelColor = glass ? palette.playing.appKit : palette.accent.appKit
         play.contentTintColor = glass ? palette.playing.appKit : nil
         let sliders = [seek, volume, balance]
         for slider in sliders { slider.trackFillColor = glass ? palette.accent.appKit : nil }
-        elapsed.font = .monospacedDigitSystemFont(ofSize: glass ? 19 : 12, weight: .semibold)
+        if let window = window as? RetroAmpPanelWindow {
+            for row in [elapsedRow, durationRow].compactMap({ $0 }) {
+                window.placeNativeGlassRow(row, enabled: glass)
+            }
+        }
+        if !glass {
+            elapsedMinimumWidth?.constant = 58
+            elapsed.controlSize = .regular
+            elapsed.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            total.font = elapsed.font
+        }
         elapsed.contentTintColor = glass ? palette.playing.appKit : nil
         playlist?.applyPalette(palette)
         miniPlayer?.setAlbumInk(playlistAlbumInk)
@@ -1434,6 +1492,20 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         equalizer?.setGlassAppearance(glass)
         panels.setEqualizerDrawer(equalizer?.modernView == nil ? nil : imported?.modernEqualizer?.drawerOrigin)
         equalizer?.modernView?.onTransportSlider = { [weak self] kind, value in self?.performModernSlider(kind, value) }
+    }
+
+    private static func glassTimeFont(scale: CGFloat) -> NSFont {
+        .monospacedDigitSystemFont(ofSize: max(10, 15 * scale), weight: .semibold)
+    }
+
+    private func setPlaybackOptionFonts(scale: CGFloat?) {
+        let size = scale.map { max(10, 13 * $0) } ?? NSFont.systemFontSize
+        let controlSize: NSControl.ControlSize = size < 12 ? .mini : .regular
+        for control in [shuffle, repeatMode] as [NSButton] {
+            control.controlSize = controlSize
+            control.font = .systemFont(ofSize: size, weight: scale == nil ? .regular : .medium)
+        }
+        playbackOptionsRow?.controls.spacing = scale.map { max(4, 8 * $0) } ?? 8
     }
 
     @objc private func selectVisualization(_ sender: NSMenuItem) {
@@ -1501,10 +1573,15 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         statusLabel.stringValue = localized(state.failure?.rawValue ?? sessionWarning ?? state.phase.rawValue)
         statusLabel.textColor = state.failure != nil ? .systemRed : (playing ? palette.playing.appKit : palette.accent.appKit)
         let playLabel = localized(playing ? "pause" : "play")
-        play.title = themeID == "glass" ? "" : playLabel
+        let playTitle = themeID == "glass" ? "" : playLabel
+        if play.title != playTitle { play.title = playTitle }
         play.setAccessibilityLabel(playLabel)
         if themeID == "glass" {
-            play.image = playing ? pauseSymbol : playSymbol
+            let symbol = playing ? pauseSymbol : playSymbol
+            if play.image !== symbol {
+                play.image = symbol
+                (window as? RetroAmpPanelWindow)?.refreshGlassRendering()
+            }
             play.toolTip = playLabel
         }
         play.isEnabled = !state.entries.isEmpty || state.active != nil
@@ -1514,12 +1591,22 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         seek.isEnabled = state.active?.duration != nil && state.phase != .failed && state.phase != .loading
         seek.maxValue = state.active?.duration ?? 1
         seek.doubleValue = state.position
-        if let duration = state.active?.duration {
-            elapsed.title = showsRemainingTime ? "−" + time(max(0, duration - state.position)) : time(state.position)
-            total.stringValue = time(duration)
-        } else {
-            elapsed.title = "—"
-            total.stringValue = "—"
+        let elapsedTitle = state.active?.duration.map { duration in
+            showsRemainingTime ? "−" + time(max(0, duration - state.position)) : time(state.position)
+        } ?? "—"
+        let durationTitle = state.active?.duration.map(time) ?? "—"
+        let elapsedChanged = elapsed.title != elapsedTitle
+        let durationChanged = total.stringValue != durationTitle
+        if elapsedChanged {
+            if elapsed.title.count != elapsedTitle.count { elapsedRow?.invalidateOverlaySize() }
+            elapsed.title = elapsedTitle
+        }
+        if durationChanged {
+            total.stringValue = durationTitle
+            durationRow?.invalidateOverlaySize()
+        }
+        if elapsedChanged || durationChanged {
+            (window as? RetroAmpPanelWindow)?.refreshGlassRendering()
         }
         let classicMessage = (state.failure?.rawValue ?? sessionWarning).map(localized)
         classicPlayer?.refresh(state, title: title.stringValue, message: classicMessage,
@@ -1544,7 +1631,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if shuffle.contentTintColor != tint { shuffle.contentTintColor = tint }
         }
         shuffle.setAccessibilityValue(state.shuffleEnabled ? 1 : 0)
-        repeatMode.selectItem(at: Player.RepeatMode.allCases.firstIndex(of: state.repeatMode) ?? 0)
+        let repeatIndex = Player.RepeatMode.allCases.firstIndex(of: state.repeatMode) ?? 0
+        if repeatMode.indexOfSelectedItem != repeatIndex { repeatMode.selectItem(at: repeatIndex) }
         if miniPlayer?.window?.isVisible == true { miniPlayer?.refresh() }
     }
 

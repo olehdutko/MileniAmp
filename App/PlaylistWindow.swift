@@ -12,11 +12,12 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private let columnHeader = NSTableHeaderView()
     private let files = NSPopUpButton(frame: .zero, pullsDown: true)
     private weak var content: NSView?
-    private weak var nativeControls: NSView?
+    private weak var nativeControls: GlassNativeRow?
     private var glassControlPlate: NSView?
     private var nativeConstraints: [NSLayoutConstraint] = []
     private var playlistTop: NSLayoutConstraint?
     private var playlistFooterLeading: NSLayoutConstraint?
+    private var playlistFooterTrailing: NSLayoutConstraint?
     private var playlistFooterBottom: NSLayoutConstraint?
     private var classicView: ClassicPlaylistView?
     private var skinID: UUID?
@@ -48,6 +49,9 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private var metadataPopover: NSPopover?
     private var palette = ThemePalette.graphite
     private var glassAppearance = false
+    private var footerTextWidth: CGFloat = 0
+    private var footerUsesIcons = false
+    private var measuredAddTitleWidth: CGFloat = 0
     private static let glassRowHeight: CGFloat = 23
     private struct ImportBatch: Sendable {
         let entries: [QueueEntry]
@@ -109,6 +113,8 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
         files.addItem(withTitle: localized("playlist.files"))
         files.setAccessibilityIdentifier("playlist.files")
+        files.setAccessibilityLabel(localized("playlist.files"))
+        files.toolTip = localized("playlist.files")
         files.autoenablesItems = false
         for (key, action) in [
             ("playlist.import", #selector(importPlaylist)),
@@ -123,27 +129,33 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let controls = NSStackView(views: [add, remove, clear, files, NSView(), footer])
         controls.alignment = .centerY
         controls.spacing = 8
+        controls.clipsToBounds = true
+        let footerRow = GlassNativeRow(controls: controls)
+        footerRow.onScale = { [weak self] scale in self?.setFooterControlFonts(scale: scale) }
+        footerRow.onWidth = { [weak self] width in self?.fitFooter(in: width) }
         let content = NSView()
         window.contentView = content
         self.content = content
-        nativeControls = controls
-        for view in [scroll, controls] {
+        nativeControls = footerRow
+        for view in [scroll, footerRow] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         let top = scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 14)
-        let leading = controls.leadingAnchor.constraint(equalTo: scroll.leadingAnchor)
-        let bottom = controls.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
+        let leading = footerRow.leadingAnchor.constraint(equalTo: scroll.leadingAnchor)
+        let trailing = footerRow.trailingAnchor.constraint(equalTo: scroll.trailingAnchor)
+        let bottom = footerRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
         playlistTop = top
         playlistFooterLeading = leading
+        playlistFooterTrailing = trailing
         playlistFooterBottom = bottom
         nativeConstraints = [
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
             top,
-            scroll.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -12),
+            scroll.bottomAnchor.constraint(equalTo: footerRow.topAnchor, constant: -12),
             leading,
-            controls.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            trailing,
             bottom
         ]
         NSLayoutConstraint.activate(nativeConstraints)
@@ -155,6 +167,8 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         button.target = self
         button.action = action
         button.setAccessibilityIdentifier("playlist." + key)
+        button.setAccessibilityLabel(button.title)
+        button.toolTip = button.title
     }
 
     func applyPalette(_ palette: ThemePalette) {
@@ -172,6 +186,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     func setGlassAppearance(_ glass: Bool) {
         playlistTop?.constant = glass ? 31 : 14
         playlistFooterLeading?.constant = glass ? 15 : 0
+        playlistFooterTrailing?.constant = glass ? -14 : 0
         playlistFooterBottom?.constant = glass ? -20 : -14
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = glass ? 12 : 0
@@ -184,17 +199,56 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             glassControlPlate = GlassControlPlate(behind: nativeControls, in: content)
         }
         glassControlPlate?.isHidden = !glass
-        for button in [add, remove, clear] {
-            button.bezelStyle = .rounded
-            button.font = .systemFont(ofSize: 13, weight: glass ? .semibold : .regular)
+        if let nativeControls, let window = window as? RetroAmpPanelWindow {
+            window.placeNativeGlassRow(nativeControls, enabled: glass)
         }
         if glassAppearance != glass {
+            if !glass { setFooterControlFonts(scale: nil) }
             let selected = table.selectedRowIndexes
             glassAppearance = glass
             if classicView == nil, modernView == nil { table.rowHeight = glass ? Self.glassRowHeight : 17 }
             table.reloadData()
             table.selectRowIndexes(selected, byExtendingSelection: false)
         }
+    }
+
+    private func setFooterControlFonts(scale: CGFloat?) {
+        setFooterIcons(false)
+        let size = scale.map { max(10, 12 * $0) } ?? 13
+        let compact = size < 12
+        for button in [add, remove, clear, files] as [NSButton] {
+            button.controlSize = compact ? .mini : .regular
+            button.font = .systemFont(ofSize: size, weight: scale == nil ? .regular : .medium)
+            button.cell?.lineBreakMode = compact ? .byTruncatingTail : .byClipping
+            button.setContentCompressionResistancePriority(compact ? .defaultLow : .defaultHigh, for: .horizontal)
+        }
+        footer.setContentCompressionResistancePriority(scale == nil ? .defaultHigh : .required, for: .horizontal)
+        footer.font = .monospacedDigitSystemFont(ofSize: scale.map { max(10, 12 * $0) } ?? 12, weight: .regular)
+        let spacing = scale.map { max(3, 6 * $0) } ?? 8
+        nativeControls?.controls.spacing = spacing
+        footerTextWidth = [add, remove, clear, files].reduce(5 * spacing) { $0 + $1.intrinsicContentSize.width }
+        measuredAddTitleWidth = addTitleWidth
+    }
+
+    private var addTitleWidth: CGFloat {
+        (add.title as NSString).size(withAttributes: [.font: add.font ?? NSFont.systemFont(ofSize: 10)]).width
+    }
+
+    private func fitFooter(in width: CGFloat) {
+        let extra = max(0, addTitleWidth - measuredAddTitleWidth)
+        setFooterIcons(ceil(footerTextWidth + extra + footer.intrinsicContentSize.width) + 2 > width)
+    }
+
+    private func setFooterIcons(_ useIcons: Bool) {
+        guard footerUsesIcons != useIcons else { return }
+        footerUsesIcons = useIcons
+        for (button, symbol) in [(add, "plus"), (remove, "minus"), (clear, "trash")] {
+            let name = button === add && importTask != nil ? "xmark" : symbol
+            button.image = useIcons ? NSImage(systemSymbolName: name, accessibilityDescription: nil) : nil
+            button.imagePosition = useIcons ? .imageOnly : .noImage
+        }
+        files.item(at: 0)?.image = useIcons ? NSImage(systemSymbolName: "music.note.list", accessibilityDescription: nil) : nil
+        files.imagePosition = useIcons ? .imageOnly : .noImage
     }
 
     func applySkin(_ theme: ThemeManifest?) -> PanelArtwork? {
@@ -215,6 +269,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         classicView = classic
         modernView = modern
         nativeControls.isHidden = classic != nil || modern != nil
+        nativeControls.controls.isHidden = nativeControls.isHidden
         table.headerView = nativeControls.isHidden ? nil : columnHeader
         table.rowHeight = classic == nil ? (glassAppearance && modern == nil ? Self.glassRowHeight : 17) : 13
         table.intercellSpacing = classic == nil ? NSSize(width: 3, height: 2) : .zero
@@ -378,7 +433,11 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let duration = state.durationSummary
         let total = Int(duration.known.rounded(.down))
         let time = String(format: "%d:%02d", total / 60, total % 60)
-        footer.stringValue = "\(entries.count) · \(time)\(duration.isIncomplete ? "+" : "")"
+        let summary = "\(entries.count) · \(time)\(duration.isIncomplete ? "+" : "")"
+        if footer.stringValue != summary {
+            footer.stringValue = summary
+            (window as? RetroAmpPanelWindow)?.refreshGlassRendering()
+        }
         let summaryLabel = String(
             format: localized(duration.isIncomplete ? "playlist.partialSummary" : "playlist.summary"),
             entries.count, time
@@ -503,7 +562,16 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         remove.isEnabled = !selectedIDs.isEmpty
         let importing = importTask != nil
         let cancelling = importTask?.isCancelled == true
-        add.title = localized(cancelling ? "playlist.cancelling" : importing ? "cancel" : "add")
+        let addTitle = localized(cancelling ? "playlist.cancelling" : importing ? "cancel" : "add")
+        if add.title != addTitle {
+            add.title = addTitle
+            add.setAccessibilityLabel(addTitle)
+            add.toolTip = addTitle
+            if footerUsesIcons {
+                add.image = NSImage(systemSymbolName: importing ? "xmark" : "plus", accessibilityDescription: nil)
+            }
+            (window as? RetroAmpPanelWindow)?.refreshGlassRendering()
+        }
         add.isEnabled = !cancelling
         clear.isEnabled = !entries.isEmpty || importing
         files.itemArray.first { $0.action == #selector(importPlaylist) }?.isEnabled = !importing
@@ -574,6 +642,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4 - scrollbarGutter),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
+        if glassAppearance { (window as? RetroAmpPanelWindow)?.refreshGlassRendering() }
         return cell
     }
 
