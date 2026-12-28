@@ -2,66 +2,122 @@ import CoreGraphics
 import Foundation
 
 public struct WindowDocking {
-    public enum Panel: String, CaseIterable, Hashable {
+    public enum Panel: String, CaseIterable, Hashable, Codable, Sendable {
         case player, playlist, equalizer
+    }
+
+    public enum Side: String, Codable, Equatable, Sendable {
+        case below, above, left, right
+
+        public func place(_ size: CGSize, beside target: CGRect) -> CGRect {
+            let origin: CGPoint = switch self {
+            case .below: CGPoint(x: target.minX, y: target.minY - size.height)
+            case .above: CGPoint(x: target.minX, y: target.maxY)
+            case .left: CGPoint(x: target.minX - size.width, y: target.maxY - size.height)
+            case .right: CGPoint(x: target.maxX, y: target.maxY - size.height)
+            }
+            return CGRect(origin: origin, size: size)
+        }
+    }
+
+    public struct Attachment: Codable, Equatable, Sendable {
+        public let target: Panel
+        public let side: Side
+
+        public init(target: Panel, side: Side) {
+            self.target = target
+            self.side = side
+        }
     }
 
     public struct Snap {
         public let frame: CGRect
-        public let target: Panel
+        public let attachment: Attachment
+        public var target: Panel { attachment.target }
     }
 
     public static let snapDistance: CGFloat = 8
     public static let detachDistance: CGFloat = 12
-    private var parents: [Panel: Panel] = [:]
+    private var attachments: [Panel: Attachment] = [:]
 
     public init() {}
 
-    public func parent(of panel: Panel) -> Panel? { parents[panel] }
+    public func attachment(of panel: Panel) -> Attachment? { attachments[panel] }
 
-    public mutating func attach(_ panel: Panel, to target: Panel) {
-        guard panel != .player, !branch(from: panel).contains(target) else { return }
-        parents[panel] = target
+    public func parent(of panel: Panel) -> Panel? { attachments[panel]?.target }
+
+    public func root(of panel: Panel) -> Panel {
+        var root = panel
+        while let parent = parent(of: root) { root = parent }
+        return root
     }
 
-    public mutating func detach(_ panel: Panel) { parents[panel] = nil }
+    public mutating func attach(_ panel: Panel, to target: Panel, side: Side = .below) {
+        guard panel != .player, !branch(from: panel).contains(target) else { return }
+        attachments[panel] = Attachment(target: target, side: side)
+    }
+
+    public mutating func detach(_ panel: Panel) { attachments[panel] = nil }
 
     public func branch(from panel: Panel) -> Set<Panel> {
         var members: Set<Panel> = [panel]
         for candidate in Panel.allCases {
-            var cursor = parents[candidate]
+            var cursor = parent(of: candidate)
             while let ancestor = cursor {
                 if ancestor == panel {
                     members.insert(candidate)
                     break
                 }
-                cursor = parents[ancestor]
+                cursor = parent(of: ancestor)
             }
         }
         return members
     }
 
-    public func closestSnap(for panel: Panel, frame: CGRect, visible: [Panel: CGRect]) -> Snap? {
+    public func frames(from root: Panel, sizes: [Panel: CGSize], topLeft: CGPoint) -> [Panel: CGRect] {
+        guard let size = sizes[root] else { return [:] }
+        var result: [Panel: CGRect] = [
+            root: CGRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
+        ]
+        var pending = [root]
+        while let parent = pending.popLast(), let frame = result[parent] {
+            for (child, link) in attachments where link.target == parent {
+                guard let size = sizes[child] else { continue }
+                result[child] = link.side.place(size, beside: frame)
+                pending.append(child)
+            }
+        }
+        return result
+    }
+
+    public func closestSnap(for panel: Panel, frame: CGRect, visible: [Panel: CGRect], alignEdges: Bool = false,
+                            accepts: (Attachment) -> Bool = { _ in true }) -> Snap? {
         guard panel != .player else { return nil }
         let excluded = branch(from: panel)
-        var best: (distance: CGFloat, snap: Snap)?
+        var best: (distance: CGFloat, alignment: CGFloat, snap: Snap)?
         for target in Panel.allCases where !excluded.contains(target) {
             guard let neighbor = visible[target] else { continue }
-            var offsets: [CGPoint] = []
             let verticalOverlap = min(frame.maxY, neighbor.maxY) - max(frame.minY, neighbor.minY)
             let horizontalOverlap = min(frame.maxX, neighbor.maxX) - max(frame.minX, neighbor.minX)
-            if verticalOverlap >= 32 {
-                offsets += [CGPoint(x: neighbor.minX - frame.maxX, y: 0),
-                            CGPoint(x: neighbor.maxX - frame.minX, y: 0)]
+            var candidates: [(Side, CGPoint)] = []
+            if verticalOverlap >= min(32, min(frame.height, neighbor.height)) {
+                candidates += [(.left, CGPoint(x: neighbor.minX - frame.maxX, y: 0)),
+                               (.right, CGPoint(x: neighbor.maxX - frame.minX, y: 0))]
             }
-            if horizontalOverlap >= 32 {
-                offsets += [CGPoint(x: 0, y: neighbor.minY - frame.maxY),
-                            CGPoint(x: 0, y: neighbor.maxY - frame.minY)]
+            if horizontalOverlap >= min(32, min(frame.width, neighbor.width)) {
+                candidates += [(.below, CGPoint(x: 0, y: neighbor.minY - frame.maxY)),
+                               (.above, CGPoint(x: 0, y: neighbor.maxY - frame.minY))]
             }
-            for offset in offsets {
+            for (side, offset) in candidates {
                 let distance = abs(offset.x) + abs(offset.y)
-                guard distance <= Self.snapDistance, distance < (best?.distance ?? .infinity) else { continue }
-                best = (distance, Snap(frame: frame.offsetBy(dx: offset.x, dy: offset.y), target: target))
+                let link = Attachment(target: target, side: side)
+                guard distance <= Self.snapDistance, accepts(link) else { continue }
+                let aligned = side.place(frame.size, beside: neighbor)
+                let alignment = side == .above || side == .below
+                    ? abs(aligned.minX - frame.minX) : abs(aligned.maxY - frame.maxY)
+                if let best, distance > best.distance || (distance == best.distance && alignment >= best.alignment) { continue }
+                let snapped = alignEdges ? aligned : frame.offsetBy(dx: offset.x, dy: offset.y)
+                best = (distance, alignment, Snap(frame: snapped, attachment: link))
             }
         }
         return best?.snap

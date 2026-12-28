@@ -21,6 +21,9 @@ import Testing
     snapshot.zoom = 3
     snapshot.glassScale = 0.625
     snapshot.glassPlaylistSize = CGSize(width: 812, height: 392)
+    snapshot.windows["playlist"] = .init(frame: CGRect(x: 200, y: 0, width: 450, height: 250), visible: true,
+                                          manuallyPlaced: true, glassAttachment: .init(target: .equalizer, side: .below))
+
     let folder = try FolderPlaylist(url: directory, securityScoped: false)
     snapshot.folderPlaylists = [folder]
     snapshot.queue[0].watchedFolderID = folder.id

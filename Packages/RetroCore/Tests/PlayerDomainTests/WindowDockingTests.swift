@@ -78,3 +78,43 @@ import Testing
     #expect(frames[0].minY == frames[1].maxY)
     #expect(frames[0].maxX == frames[2].minX)
 }
+
+@Test func alignedSnapRoundsToSharedEdgesAndSkipsOccupiedSides() throws {
+    let docking = WindowDocking()
+    let player = CGRect(x: 100, y: 400, width: 350, height: 150)
+    let below = CGRect(x: 117, y: 247, width: 520, height: 150)
+    let snap = try #require(docking.closestSnap(for: .playlist, frame: below, visible: [.player: player], alignEdges: true))
+    #expect(snap.attachment == .init(target: .player, side: .below))
+    #expect(snap.frame.minX == player.minX)
+    #expect(snap.frame.maxY == player.minY)
+    #expect(docking.closestSnap(for: .playlist, frame: below, visible: [.player: player], alignEdges: true) { _ in false } == nil)
+    let right = CGRect(x: 453, y: 370, width: 210, height: 150)
+    let lateral = try #require(docking.closestSnap(for: .equalizer, frame: right, visible: [.player: player], alignEdges: true))
+    #expect(lateral.attachment == .init(target: .player, side: .right))
+    #expect(lateral.frame.minX == player.maxX)
+    #expect(lateral.frame.maxY == player.maxY)
+}
+
+@Test func exactEdgesSurviveResizingThreeDockedWindows() throws {
+    var docking = WindowDocking()
+    docking.attach(.equalizer, to: .player, side: .below)
+    docking.attach(.playlist, to: .equalizer, side: .below)
+    for scale: CGFloat in [0.6, 0.9, 1.3] {
+        let sizes: [WindowDocking.Panel: CGSize] = [
+            .player: CGSize(width: 660 * scale, height: 289 * scale),
+            .equalizer: CGSize(width: 660 * scale, height: 289 * scale),
+            .playlist: CGSize(width: 840 * scale, height: 340 * scale)
+        ]
+        let frames = docking.frames(from: .player, sizes: sizes, topLeft: CGPoint(x: 60, y: 760))
+        let player = try #require(frames[.player])
+        let equalizer = try #require(frames[.equalizer])
+        let playlist = try #require(frames[.playlist])
+        #expect(player.minX == equalizer.minX && equalizer.minX == playlist.minX)
+        #expect(abs(player.minY - equalizer.maxY) < 0.0001)
+        #expect(abs(equalizer.minY - playlist.maxY) < 0.0001)
+        #expect(playlist.size == sizes[.playlist])
+    }
+    docking.detach(.equalizer)
+    #expect(docking.branch(from: .player) == [.player])
+    #expect(docking.branch(from: .equalizer) == [.equalizer, .playlist])
+}

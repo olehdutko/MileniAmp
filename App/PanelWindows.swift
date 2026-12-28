@@ -60,6 +60,16 @@ final class PanelWindows: NSObject {
         var detached: Bool
     }
 
+    private struct GlassDrag {
+        let panel: Panel
+        let original: CGRect
+        let cursor: CGPoint
+        var appliedOrigin: CGPoint
+        var detached: Bool
+        var blockedAttachment: WindowDocking.Attachment?
+        var snap: WindowDocking.Snap?
+    }
+
     private struct Resize {
         let panel: Panel
         let mouse: CGPoint
@@ -89,6 +99,7 @@ final class PanelWindows: NSObject {
     }
 
     private var docking = WindowDocking()
+    private var glassAttachments = WindowDocking()
     private var equalizerDrawerOrigin: CGPoint?
     private var windows: [Panel: NSWindow] = [:]
     private var zoomViews: [Panel: PanelZoomView] = [:]
@@ -116,6 +127,7 @@ final class PanelWindows: NSObject {
     private var panelsBeforeMiniPlayer: Set<Panel>?
     var isInMiniPlayerMode: Bool { panelsBeforeMiniPlayer != nil }
     private var drag: Drag?
+    private var glassDrag: GlassDrag?
     private var settleTimer: Timer?
     private var isAdjusting = false
 
@@ -317,12 +329,11 @@ final class PanelWindows: NSObject {
         guard panelsBeforeMinimize == nil, !isInMiniPlayerMode,
               let player = windows[.player], let screen = player.screen ?? NSScreen.main else { return }
         layoutEqualizerDrawer(excluding: closing)
+        let visible = screen.visibleFrame
+        if layoutGlassPanels(below: player.frame, within: visible, excluding: closing) { return }
         let automatic = stackOrder.filter { !manualPanels.contains($0) && !($0 == .equalizer && equalizerDrawerOrigin != nil) }
         for panel in automatic { docking.detach(panel) }
-
-        let visible = screen.visibleFrame
         let stack = automatic.filter { $0 != closing && windows[$0]?.isVisible == true }
-        if layoutGlassPanels(below: player.frame, within: visible, excluding: closing) { return }
         guard !stack.isEmpty else { return }
         var sizes = stack.compactMap { windows[$0]?.frame.size }
 
@@ -371,58 +382,90 @@ final class PanelWindows: NSObject {
         panel == .playlist ? glassPlaylistSize ?? Self.glassPanelSize : Self.glassPanelSize
     }
 
+    func restoreGlassAttachment(_ attachment: WindowDocking.Attachment?, for panel: WindowDocking.Panel,
+                                manuallyPlaced: Bool) {
+        if manuallyPlaced { manualPanels.insert(panel) }
+        guard let attachment else { return }
+        glassAttachments.attach(panel, to: attachment.target, side: attachment.side)
+    }
+
+    func glassAttachment(for panel: WindowDocking.Panel) -> WindowDocking.Attachment? {
+        glassAttachments.attachment(of: panel)
+    }
+
+    private func glassLayout(for open: [Panel]) -> WindowDocking {
+        var graph = WindowDocking()
+        let visible = Set(open)
+        for panel in open where panel != .player {
+            guard let saved = glassAttachments.attachment(of: panel) else { continue }
+            var target = saved.target
+            while !visible.contains(target), let parent = glassAttachments.parent(of: target) { target = parent }
+            if visible.contains(target) {
+                graph.attach(panel, to: target, side: saved.side)
+            } else if !manualPanels.contains(target) {
+                graph.attach(panel, to: .player, side: saved.side)
+            }
+        }
+
+        var tail = Panel.player
+        for panel in open where panel != .player && !manualPanels.contains(panel) && graph.parent(of: panel) == nil {
+            while let child = open.first(where: { graph.attachment(of: $0) == .init(target: tail, side: .below) }) {
+                tail = child
+            }
+            guard graph.root(of: tail) != panel else { continue }
+            graph.attach(panel, to: tail)
+        }
+        return graph
+    }
+
+    @discardableResult
     private func layoutGlassPanels(below player: CGRect, within visible: CGRect, excluding closing: Panel? = nil,
                                    detachedFrames: [Panel: CGRect] = [:]) -> Bool {
         guard zoomViews[.player]?.glass == true else { return false }
-        let open = visibleGlassPanels(excluding: closing)
-        let ordered = [.player] + open.filter { $0 != .player && !manualPanels.contains($0) }
-        let detached = open.filter { $0 != .player && manualPanels.contains($0) }
-        let base = Self.glassPanelSize
-        let stackSize = CGSize(width: base.width, height: base.height * CGFloat(ordered.count))
-        var scale = PanelScaling.fitted(glassScale ?? defaultGlassScale, logicalSize: stackSize, within: visible.size)
-        for panel in detached {
-            let available = windows[panel]?.screen?.visibleFrame ?? visible
-            scale = PanelScaling.fitted(scale, logicalSize: base, within: available.size)
+        let open = [.player] + visibleGlassPanels(excluding: closing).filter { $0 != .player }
+        docking = glassLayout(for: open)
+        let roots = open.filter { docking.parent(of: $0) == nil }
+        let baseSizes = Dictionary(uniqueKeysWithValues: open.map { ($0, Self.glassPanelSize) })
+        var scale = glassScale ?? defaultGlassScale
+        for root in roots {
+            let screen = root == .player ? visible : windows[root]?.screen?.visibleFrame ?? visible
+            let base = boundingFrame(docking.frames(from: root, sizes: baseSizes, topLeft: .zero))
+            scale = PanelScaling.fitted(scale, logicalSize: base.size, within: screen.size)
         }
 
-        func frameSize(for panel: Panel, within limit: CGSize) -> CGSize {
+        var sizes = Dictionary(uniqueKeysWithValues: open.map { panel in
             let logical = glassLogicalSize(panel)
-            return CGSize(width: min(limit.width, (logical.width * scale).nextUp).rounded(.down),
-                          height: min(limit.height, logical.height * scale).rounded(.down))
-        }
-
-        let size = frameSize(for: .player, within: visible.size)
-        let anchor = WindowDocking.fit(CGRect(x: player.minX, y: player.maxY - size.height,
-                                              width: size.width, height: size.height), within: visible)
-        let fixedPanelCount = ordered.filter { $0 != .playlist }.count
-        let playlistLimit = CGSize(width: visible.width,
-                                   height: max(0, visible.height - size.height * CGFloat(fixedPanelCount)))
-        let sizes = ordered.dropFirst().map { panel in
-            panel == .playlist ? frameSize(for: panel, within: playlistLimit) : size
-        }
-        guard let frames = WindowDocking.verticalStack(below: anchor, sizes: sizes, within: visible) else { return false }
-
-        func sizePanel(_ panel: Panel, to frame: CGRect) {
-            let minimum = panel == .playlist ? Self.glassPlaylistMinimum : Self.glassPanelSize
-            windows[panel]?.contentMinSize = CGSize(width: (minimum.width * scale).rounded(.down),
-                                                    height: (minimum.height * scale).rounded(.down))
-            if let view = zoomViews[panel], view.zoom != scale { view.zoom = scale }
-            setFrame(frame, for: panel)
-        }
-
-        for (index, panel) in ordered.enumerated() {
-            sizePanel(panel, to: frames[index])
-            if index > 0 { docking.attach(panel, to: ordered[index - 1]) }
-        }
-        for panel in detached {
-            guard let window = windows[panel] else { continue }
-            let available = window.screen?.visibleFrame ?? visible
-            let size = frameSize(for: panel, within: available.size)
-            let original = detachedFrames[panel] ?? window.frame
-            let frame = CGRect(x: original.minX, y: original.maxY - size.height, width: size.width, height: size.height)
-            sizePanel(panel, to: WindowDocking.fit(frame, within: available))
+            return (panel, CGSize(width: (logical.width * scale).nextUp.rounded(.down),
+                                  height: (logical.height * scale).nextUp.rounded(.down)))
+        })
+        for root in roots {
+            guard let window = windows[root] else { continue }
+            let original = root == .player ? player : detachedFrames[root] ?? window.frame
+            let screen = root == .player ? visible : window.screen?.visibleFrame ?? visible
+            let anchor = CGPoint(x: original.minX, y: original.maxY)
+            var frames = docking.frames(from: root, sizes: sizes, topLeft: anchor)
+            var bounds = boundingFrame(frames)
+            if var playlist = sizes[.playlist], frames[.playlist] != nil {
+                playlist.width -= max(0, bounds.width - screen.width)
+                playlist.height -= max(0, bounds.height - screen.height)
+                sizes[.playlist] = playlist
+                frames = docking.frames(from: root, sizes: sizes, topLeft: anchor)
+                bounds = boundingFrame(frames)
+            }
+            let fitted = WindowDocking.fit(bounds, within: screen)
+            for (panel, frame) in frames {
+                let minimum = panel == .playlist ? Self.glassPlaylistMinimum : Self.glassPanelSize
+                windows[panel]?.contentMinSize = CGSize(width: (minimum.width * scale).rounded(.down),
+                                                        height: (minimum.height * scale).rounded(.down))
+                if let view = zoomViews[panel], view.zoom != scale { view.zoom = scale }
+                setFrame(frame.offsetBy(dx: fitted.minX - bounds.minX, dy: fitted.minY - bounds.minY), for: panel)
+            }
         }
         return true
+    }
+
+    private func boundingFrame(_ frames: [Panel: CGRect]) -> CGRect {
+        frames.values.reduce(CGRect.null) { $0.union($1) }
     }
 
     private func visibleGlassPanels(excluding closing: Panel? = nil) -> [Panel] {
@@ -599,9 +642,10 @@ final class PanelWindows: NSObject {
                   let player = windows[.player], let view = zoomViews[.player],
                   let screen = player.screen ?? NSScreen.main else { return }
             let detachedFrames = windows.filter { manualPanels.contains($0.key) }.mapValues(\.frame)
-            let stack = manualPanels.contains(source) ? [source] : ordered.filter { !manualPanels.contains($0) }
-            let height = stack.reduce(0.0) { $0 + glassLogicalSize($1).height }
-            let logicalSize = CGSize(width: glassLogicalSize(source).width, height: height)
+            let sizes = Dictionary(uniqueKeysWithValues: ordered.map { ($0, glassLogicalSize($0)) })
+            let root = docking.root(of: source)
+            let group = boundingFrame(docking.frames(from: root, sizes: sizes, topLeft: .zero))
+            let logicalSize = CGSize(width: glassLogicalSize(source).width, height: group.height)
             glassResize = GlassResize(source: source, logicalSize: logicalSize, mouse: mouse, anchor: player.frame,
                                       screen: screen.visibleFrame, scale: view.zoom, detachedFrames: detachedFrames)
         case .leftMouseDragged:
@@ -646,7 +690,12 @@ final class PanelWindows: NSObject {
             }
             guard frame != window.frame else { return }
             glassPlaylistSize = logical
-            setFrame(frame, for: .playlist)
+            if let parent = docking.attachment(of: .playlist), parent.side != .below {
+                layoutDefaultPanels()
+            } else {
+                setFrame(frame, for: .playlist)
+                if docking.branch(from: .playlist).count > 1 { layoutDefaultPanels() }
+            }
         case .leftMouseUp:
             guard glassPlaylistResize?.direction == direction else { return }
             glassPlaylistResize = nil
@@ -667,6 +716,17 @@ final class PanelWindows: NSObject {
             let offset = CGPoint(x: current.minX - last.minX, y: current.minY - last.minY)
             translate(Set(visibleGlassPanels()).subtracting([.player]), by: offset)
             drag = Drag(panel: .player, original: last, detached: true)
+            scheduleSettle()
+            return
+        }
+        if zoomViews[panel]?.glass == true {
+            guard NSEvent.pressedMouseButtons & 1 != 0 || glassDrag?.panel == panel else { return }
+            let cursor = NSEvent.mouseLocation
+            if glassDrag?.panel != panel {
+                let displacement = CGPoint(x: current.minX - last.minX, y: current.minY - last.minY)
+                beginGlassDrag(panel, at: last, cursor: CGPoint(x: cursor.x - displacement.x, y: cursor.y - displacement.y))
+            }
+            moveGlassDrag(to: cursor)
             scheduleSettle()
             return
         }
@@ -691,6 +751,60 @@ final class PanelWindows: NSObject {
         if panel != .player { manualPanels.formUnion(branch) }
         translate(branch.subtracting([panel]), by: offset)
         scheduleSettle()
+    }
+
+    private func beginGlassDrag(_ panel: Panel, at frame: CGRect, cursor: CGPoint) {
+        let attached = docking.attachment(of: panel)
+        glassDrag = GlassDrag(panel: panel, original: frame, cursor: cursor, appliedOrigin: frame.origin,
+                              detached: attached == nil, blockedAttachment: attached)
+    }
+
+    private func moveGlassDrag(to cursor: CGPoint) {
+        guard var drag = glassDrag, windows[drag.panel] != nil else { return }
+        let delta = CGPoint(x: cursor.x - drag.cursor.x, y: cursor.y - drag.cursor.y)
+        let branch = docking.branch(from: drag.panel)
+        if !drag.detached {
+            guard hypot(delta.x, delta.y) >= WindowDocking.detachDistance else {
+                setOrigin(drag.original.origin, for: drag.panel)
+                return
+            }
+            for child in branch where child != drag.panel {
+                guard let link = docking.attachment(of: child) else { continue }
+                glassAttachments.attach(child, to: link.target, side: link.side)
+            }
+            glassAttachments.detach(drag.panel)
+            docking.detach(drag.panel)
+            drag.detached = true
+        }
+        manualPanels.formUnion(branch)
+        let proposed = drag.original.offsetBy(dx: delta.x, dy: delta.y)
+        let candidates = windows.filter { $0.value.isVisible && zoomViews[$0.key]?.glass == true }.mapValues(\.frame)
+        if let blocked = drag.blockedAttachment,
+           docking.closestSnap(for: drag.panel, frame: proposed, visible: candidates,
+                               accepts: { $0 == blocked }) == nil {
+            drag.blockedAttachment = nil
+        }
+        drag.snap = docking.closestSnap(for: drag.panel, frame: proposed, visible: candidates, alignEdges: true) { link in
+            link != drag.blockedAttachment && !candidates.keys.contains { child in
+                !branch.contains(child) && docking.attachment(of: child) == link
+            }
+        }
+        let destination = drag.snap?.frame.origin ?? proposed.origin
+        // The root may already have moved via AppKit. Child offsets use the last applied group position.
+        translate(branch.subtracting([drag.panel]),
+                  by: CGPoint(x: destination.x - drag.appliedOrigin.x, y: destination.y - drag.appliedOrigin.y))
+        setOrigin(destination, for: drag.panel)
+        drag.appliedOrigin = destination
+        glassDrag = drag
+    }
+
+    private func finishGlassDrag() {
+        guard let drag = glassDrag else { return }
+        glassDrag = nil
+        if let snap = drag.snap {
+            glassAttachments.attach(drag.panel, to: snap.attachment.target, side: snap.attachment.side)
+        }
+        if drag.detached { layoutDefaultPanels() }
     }
 
     @objc private func windowResized(_ notification: Notification) {
@@ -725,6 +839,10 @@ final class PanelWindows: NSObject {
         guard !isResizingPanel, NSEvent.pressedMouseButtons & 1 == 0 else { return }
         settleTimer?.invalidate()
         settleTimer = nil
+        if glassDrag != nil {
+            finishGlassDrag()
+            return
+        }
         guard let drag, let window = windows[drag.panel] else { return }
         self.drag = nil
         let branch = docking.branch(from: drag.panel)
@@ -741,19 +859,15 @@ final class PanelWindows: NSObject {
             return
         }
         manualPanels.formUnion(branch)
-        let glass = zoomViews[drag.panel]?.glass == true
-        if !glass {
-            let previousZoom = zoomViews[drag.panel]?.zoom
-            applyZoom(to: drag.panel)
-            if zoomViews[drag.panel]?.zoom != previousZoom { return }
-        }
+        let previousZoom = zoomViews[drag.panel]?.zoom
+        applyZoom(to: drag.panel)
+        if zoomViews[drag.panel]?.zoom != previousZoom { return }
         let candidates = windows.filter { $0.value.isVisible }.mapValues(\.frame)
         if let snap = docking.closestSnap(for: drag.panel, frame: window.frame, visible: candidates) {
             let delta = CGPoint(x: snap.frame.minX - window.frame.minX, y: snap.frame.minY - window.frame.minY)
             translate(branch, by: delta)
             docking.attach(drag.panel, to: snap.target)
         }
-        if glass { layoutDefaultPanels() }
     }
 
     private func translate(_ panels: Set<Panel>, by offset: CGPoint) {
@@ -782,7 +896,11 @@ final class PanelWindows: NSObject {
 
     @objc private func recoverWindows() {
         guard let screen = NSScreen.main else { return }
-        for panel in WindowDocking.Panel.allCases where zoomViews[panel]?.glass != true { applyZoom(to: panel) }
+        if zoomViews[.player]?.glass == true {
+            layoutDefaultPanels()
+            return
+        }
+        for panel in WindowDocking.Panel.allCases { applyZoom(to: panel) }
         var recovered = Set<Panel>()
         for panel in WindowDocking.Panel.allCases where !recovered.contains(panel) {
             guard docking.parent(of: panel) == nil, let window = windows[panel] else { continue }

@@ -31,14 +31,17 @@ public struct SavedSession: Codable, Equatable, Sendable {
         public var manuallyPlaced: Bool?
         public var scale: Double?
         public var manuallySized: Bool?
+        public var glassAttachment: WindowDocking.Attachment?
 
         public init(frame: CGRect, visible: Bool, manuallyPlaced: Bool? = nil,
-                    scale: Double? = nil, manuallySized: Bool? = nil) {
+                    scale: Double? = nil, manuallySized: Bool? = nil,
+                    glassAttachment: WindowDocking.Attachment? = nil) {
             self.frame = frame
             self.visible = visible
             self.manuallyPlaced = manuallyPlaced
             self.scale = scale
             self.manuallySized = manuallySized
+            self.glassAttachment = glassAttachment
         }
     }
 

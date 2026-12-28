@@ -257,6 +257,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panels.glassPlaylistSize = saved.glassPlaylistSize
         for panel in WindowDocking.Panel.allCases {
             panels.restoreScale(saved.windows[panel.rawValue]?.scale, for: panel)
+            let savedPanel = saved.windows[panel.rawValue]
+            panels.restoreGlassAttachment(savedPanel?.glassAttachment, for: panel, manuallyPlaced: savedPanel?.manuallyPlaced == true)
         }
         player.perform {
             $0.restore(saved.restoredQueue, selected: saved.selectedEntry, lastPosition: saved.position)
@@ -304,7 +306,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if let window {
                 session.windows[key] = .init(frame: window.frame, visible: panels.isOpen(panel),
                                              manuallyPlaced: panels.isManuallyPlaced(panel) ? true : nil, scale: scale,
-                                             manuallySized: panel == .playlist && panels.playlistWasResized ? true : nil)
+                                             manuallySized: panel == .playlist && panels.playlistWasResized ? true : nil,
+                                             glassAttachment: panels.glassAttachment(for: panel))
             } else {
                 session.windows[key]?.scale = scale
             }
