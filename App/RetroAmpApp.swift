@@ -7,8 +7,45 @@ import UniformTypeIdentifiers
 
 let applicationName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "MileniAmp"
 
+@MainActor
+enum AppLanguage: String, CaseIterable {
+    case system, uk, en
+
+    static var selection: Self = .system
+    private static let english = strings(code: "en")
+    private static let ukrainian = strings(code: "uk")
+
+    static var effective: Self {
+        if selection != .system { return selection }
+        return Bundle.main.preferredLocalizations.first == "uk" ? .uk : .en
+    }
+
+    static var locale: Locale {
+        selection == .system ? .current : Locale(identifier: effective.rawValue)
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .system: localized("language.system")
+        case .uk: "Українська"
+        case .en: "English"
+        }
+    }
+
+    private static func strings(code: String) -> Bundle? {
+        Bundle.main.url(forResource: code, withExtension: "lproj").flatMap(Bundle.init(url:))
+    }
+
+    static func string(_ key: String) -> String {
+        let fallback = english?.localizedString(forKey: key, value: nil, table: nil) ?? key
+        let bundle = effective == .uk ? ukrainian : english
+        return bundle?.localizedString(forKey: key, value: fallback, table: nil) ?? fallback
+    }
+}
+
+@MainActor
 func localized(_ key: String) -> String {
-    String(localized: String.LocalizationValue(key))
+    AppLanguage.string(key)
 }
 
 func selectedAudioFile(_ url: URL, id: UUID = UUID(), title: String? = nil,
@@ -246,6 +283,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             sessionWarning = "session.readError"
         }
         let saved = loadedSession
+        AppLanguage.selection = saved.language.flatMap(AppLanguage.init(rawValue:)) ?? .system
         themeID = palette(forTheme: saved.theme) == nil ? "glass" : saved.theme
         palette = palette(forTheme: themeID) ?? .glass
         visualizerMode = VisualizationMode(rawValue: saved.visualizer) ?? .spectrum
@@ -277,6 +315,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func snapshot() -> SavedSession {
         var session = SavedSession()
+        session.language = AppLanguage.selection == .system ? nil : AppLanguage.selection.rawValue
         let state = player.state
         session.queue = state.entries
         if let current = state.active, state.entries.contains(where: { $0.id == current.id }) {
@@ -358,6 +397,18 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: applicationName)
         appItem.title = applicationName
+        let languageMenu = NSMenu(title: localized("language.menu"))
+        for language in AppLanguage.allCases {
+            let item = NSMenuItem(title: language.menuTitle, action: #selector(selectLanguage(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = language.rawValue
+            item.state = AppLanguage.selection == language ? .on : .off
+            languageMenu.addItem(item)
+        }
+        let languageItem = NSMenuItem(title: languageMenu.title, action: nil, keyEquivalent: "")
+        languageItem.submenu = languageMenu
+        appMenu.addItem(languageItem)
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: localized("quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         menu.addItem(appItem)
@@ -441,6 +492,62 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(windowItem)
         NSApp.windowsMenu = windowMenu
         NSApp.mainMenu = menu
+    }
+
+    @objc private func selectLanguage(_ sender: NSMenuItem) {
+        guard isReadyToSave, let code = sender.representedObject as? String,
+              let language = AppLanguage(rawValue: code), language != AppLanguage.selection,
+              let host = activePlayerWindow, host.attachedSheet == nil else { return }
+
+        let alert = NSAlert()
+        alert.messageText = localized("language.confirmTitle")
+        alert.informativeText = localized("language.confirmMessage")
+        alert.addButton(withTitle: localized("language.restart"))
+        alert.addButton(withTitle: localized("cancel"))
+        alert.beginSheetModal(for: host) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.relaunch(in: language) }
+        }
+    }
+
+    private func relaunch(in language: AppLanguage) {
+        guard let autosave else {
+            themeAlert("session.writeError")
+            return
+        }
+        player.samplePosition()
+        var nextSession = snapshot()
+        nextSession.language = language == .system ? nil : language.rawValue
+        do {
+            try autosave.flush(nextSession)
+        } catch {
+            themeAlert("session.writeError")
+            return
+        }
+
+        isReadyToSave = false
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        #if DEBUG
+        if let testSession = ProcessInfo.processInfo.environment["RETROAMP_UI_TEST_SESSION"] {
+            configuration.environment = ["RETROAMP_UI_TEST_SESSION": testSession]
+        }
+        #endif
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { [weak self] app, error in
+            let launched = app != nil && error == nil
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if launched {
+                    // The new process owns the saved session now.
+                    self.autosave = nil
+                    NSApp.terminate(nil)
+                } else {
+                    self.isReadyToSave = true
+                    do { try autosave.flush(self.snapshot()) }
+                    catch { self.sessionWarning = "session.writeError" }
+                    self.themeAlert("language.restartError")
+                }
+            }
+        }
     }
 
     private func menuItem(_ key: String, action: Selector, key equivalent: String) -> NSMenuItem {
@@ -771,7 +878,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             } catch {
                 let alert = NSAlert()
                 alert.messageText = localized("folders.error")
-                alert.informativeText = error.localizedDescription
+                NSLog("%@ could not watch the selected folder: %@", applicationName, error.localizedDescription)
+                alert.addButton(withTitle: localized("ok"))
                 alert.runModal()
             }
         }
@@ -1093,6 +1201,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.messageText = localized("themes.report.title")
         alert.informativeText = localized(report.heading)
+        alert.addButton(withTitle: localized("ok"))
         if !report.lines.isEmpty {
             let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 380, height: 190))
             scroll.hasVerticalScroller = true
@@ -1145,6 +1254,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.messageText = localized(message)
         alert.informativeText = details
+        alert.addButton(withTitle: localized("ok"))
         alert.beginSheetModal(for: host)
     }
 

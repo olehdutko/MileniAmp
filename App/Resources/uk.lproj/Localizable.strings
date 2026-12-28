@@ -178,3 +178,12 @@
 "folders.remove" = "Припинити відстеження";
 "folders.unavailable" = "%@ (недоступна)";
 "folders.error" = "Не вдалося додати папку.";
+
+"language.menu" = "Мова";
+"language.system" = "Системна";
+"language.confirmTitle" = "Змінити мову застосунку?";
+"language.confirmMessage" = "MileniAmp збереже чергу й позицію відтворення та перезапуститься.";
+"language.restart" = "Перезапустити";
+"language.restartError" = "Не вдалося перезапустити MileniAmp для зміни мови.";
+
+"ok" = "Гаразд";

@@ -416,7 +416,9 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         values["artist"] = tags.artist
         values["album"] = tags.album
         if let duration = entry.duration {
-            values["duration"] = Duration.seconds(duration).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated))
+            values["duration"] = Duration.seconds(duration).formatted(
+                .units(allowed: [.minutes, .seconds], width: .abbreviated).locale(AppLanguage.locale)
+            )
             values.removeValue(forKey: "approximate duration in seconds")
         }
         let leading = ["artist", "album", "title"]
@@ -786,6 +788,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let alert = NSAlert()
         alert.messageText = localized(key)
         alert.informativeText = detail
+        alert.addButton(withTitle: localized("ok"))
         alert.beginSheetModal(for: window)
     }
 

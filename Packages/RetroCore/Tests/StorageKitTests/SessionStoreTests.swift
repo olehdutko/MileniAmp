@@ -17,6 +17,7 @@ import Testing
     snapshot.position = 7
     snapshot.volume = 0.25
     snapshot.theme = "plum"
+    snapshot.language = "uk"
     snapshot.shuffle = true
     snapshot.zoom = 3
     snapshot.glassScale = 0.625

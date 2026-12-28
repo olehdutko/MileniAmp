@@ -178,3 +178,12 @@
 "folders.remove" = "Stop Watching";
 "folders.unavailable" = "%@ (unavailable)";
 "folders.error" = "Could not add the watched folder.";
+
+"language.menu" = "Language";
+"language.system" = "System Default";
+"language.confirmTitle" = "Change the app language?";
+"language.confirmMessage" = "MileniAmp will restart and save your queue and playback position.";
+"language.restart" = "Restart Now";
+"language.restartError" = "MileniAmp could not restart to change the language.";
+
+"ok" = "OK";

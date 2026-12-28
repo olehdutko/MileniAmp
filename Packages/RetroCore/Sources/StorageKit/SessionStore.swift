@@ -20,6 +20,7 @@ public struct SavedSession: Codable, Equatable, Sendable {
     public var glassScale: Double?
     public var glassPlaylistSize: CGSize?
     public var remainingTime = false
+    public var language: String?
     public var folderPlaylists: [FolderPlaylist]?
     public var outputFallback: OutputEQProfile?
     public var outputProfiles: [String: OutputEQProfile]?

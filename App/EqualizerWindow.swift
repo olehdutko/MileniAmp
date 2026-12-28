@@ -414,6 +414,7 @@ final class EqualizerWindow: NSWindowController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = localized(key)
+        alert.addButton(withTitle: localized("ok"))
         alert.beginSheetModal(for: window)
     }
 }

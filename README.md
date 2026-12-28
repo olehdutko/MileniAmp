@@ -14,6 +14,8 @@ MileniAmp — нативний аудіоплеєр для macOS. Відтвор
 
 ### Керування
 
+Мову інтерфейсу можна вибрати в меню **MileniAmp → Мова**. Після підтвердження застосунок перезапуститься і відновить чергу.
+
 | Клавіші | Дія |
 | --- | --- |
 | ⌘O | Відкрити аудіофайл |
@@ -48,6 +50,8 @@ MileniAmp is a native macOS audio player. Play your own files, manage the queue,
 Requires a Mac with Apple silicon (M1 or later) and macOS 14 or later. Unzip the download, move `MileniAmp.app` to Applications, and open it. The build is locally signed and awaits Apple notarization. If macOS blocks the first launch, follow [Apple’s instructions](https://support.apple.com/en-us/102445).
 
 ### Controls
+
+Choose the interface language from **MileniAmp → Language**. After you confirm, the app restarts and restores your queue.
 
 | Shortcut | Action |
 | --- | --- |
