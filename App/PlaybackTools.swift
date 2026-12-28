@@ -15,7 +15,7 @@ final class MiniPlayer: NSWindowController {
 
     init(player: PlayerController) {
         self.player = player
-        let panel = RetroAmpPanelWindow(contentRect: CGRect(x: 0, y: 0, width: 248, height: 82),
+        let panel = RetroAmpPanelWindow(contentRect: CGRect(x: 0, y: 0, width: 248, height: 56),
                                        styleMask: .borderless, backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = localized("mini.title")
@@ -23,11 +23,11 @@ final class MiniPlayer: NSWindowController {
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.isMovableByWindowBackground = true
         panel.hasShadow = true
         panel.level = .floating
         panel.center()
-        let content = NSView(frame: CGRect(origin: .zero, size: panel.frame.size))
+        let content = MiniPlayerContentView(frame: CGRect(origin: .zero, size: panel.frame.size))
+        content.onDoubleClick = { [weak self] in self?.onShowFullPlayer?() }
         panel.contentView = content
         let shell = GlassPanelShell(frame: content.bounds)
         shell.setBoundsSize(CGSize(width: 344, height: 154))
@@ -42,27 +42,20 @@ final class MiniPlayer: NSWindowController {
         configure(previous, symbol: "backward.end.fill", label: "previous", id: "mini.previous", action: #selector(goBack))
         configure(play, symbol: "play.fill", label: "play", id: "mini.playPause", action: #selector(togglePlayback))
         configure(next, symbol: "forward.end.fill", label: "next", id: "mini.next", action: #selector(goNext))
-        let expand = NSButton()
-        configure(expand, symbol: "arrow.up.left.and.arrow.down.right", label: "mini.fullPlayer",
-                  id: "mini.fullPlayer", action: #selector(showFullPlayer))
-        expand.translatesAutoresizingMaskIntoConstraints = false
         let controls = NSStackView(views: [previous, play, next])
         controls.spacing = 4
         controls.alignment = .centerY
         let layout = NSStackView(views: [track, controls])
         layout.orientation = .vertical
-        layout.alignment = .leading
-        layout.spacing = 4
+        layout.alignment = .centerX
+        layout.spacing = 1
         layout.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(layout)
-        content.addSubview(expand)
         NSLayoutConstraint.activate([
             layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 17),
-            layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -17),
             layout.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            expand.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -13),
-            expand.topAnchor.constraint(equalTo: content.topAnchor, constant: 5),
-            track.trailingAnchor.constraint(lessThanOrEqualTo: expand.leadingAnchor, constant: -8)
+            track.widthAnchor.constraint(equalTo: layout.widthAnchor)
         ])
         refresh()
     }
@@ -95,10 +88,34 @@ final class MiniPlayer: NSWindowController {
         next.isEnabled = play.isEnabled
     }
 
-    @objc private func showFullPlayer() { onShowFullPlayer?() }
     @objc private func goBack() { player.perform { $0.previous() } }
     @objc private func goNext() { player.perform { $0.next() } }
     @objc private func togglePlayback() { player.perform { $0.phase == .playing ? $0.pause() : $0.play() } }
+}
+
+@MainActor
+private final class MiniPlayerContentView: NSView {
+    var onDoubleClick: (() -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard var target = super.hitTest(point) else { return nil }
+        while target !== self {
+            if target is NSButton { return target }
+            guard let parent = target.superview else { break }
+            target = parent
+        }
+        return self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick?()
+        } else if event.clickCount == 1 {
+            window?.performDrag(with: event)
+        }
+    }
 }
 
 @MainActor

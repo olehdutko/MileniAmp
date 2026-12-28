@@ -149,7 +149,6 @@
 "themes.nativeEqualizer" = "Еквалайзер використовує вигляд MileniAmp.";
 
 "mini.title" = "Мініплеєр";
-"mini.fullPlayer" = "Повернути повний плеєр";
 "queueSearch.title" = "Знайти в черзі…";
 "queueSearch.placeholder" = "Назва, виконавець або альбом";
 "queueSearch.count" = "Треків: %ld";
