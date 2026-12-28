@@ -75,6 +75,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var isReadyToSave = false
     private var themeMenu: NSMenu?
     private var themeWindow: ThemeWindow?
+    private var aboutWindow: AboutWindow?
+    private var foundationLogoURL: URL?
     private var themeLibrary: ThemeLibrary?
     private var importingTheme = false
     private var visualizerMenuItems: [NSMenuItem] = []
@@ -269,6 +271,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 appSupport = URL(fileURLWithPath: path, isDirectory: true)
             }
             #endif
+            foundationLogoURL = appSupport.appendingPathComponent("StandByUkraineLogo.svg")
             themeLibrary = try? ThemeLibrary(location: appSupport.appendingPathComponent("Themes/manifest-v1.json"))
             let store = SessionStore(file: appSupport.appendingPathComponent("state-v1.json"))
             switch try store.load() {
@@ -397,6 +400,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: applicationName)
         appItem.title = applicationName
+        appMenu.addItem(menuItem("about.title", action: #selector(showAbout), key: ""))
+        appMenu.addItem(.separator())
         let languageMenu = NSMenu(title: localized("language.menu"))
         for language in AppLanguage.allCases {
             let item = NSMenuItem(title: language.menuTitle, action: #selector(selectLanguage(_:)), keyEquivalent: "")
@@ -492,6 +497,13 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(windowItem)
         NSApp.windowsMenu = windowMenu
         NSApp.mainMenu = menu
+    }
+
+    @objc private func showAbout() {
+        if aboutWindow == nil {
+            aboutWindow = AboutWindow(icon: appIcon, foundationLogo: foundationLogoURL.flatMap(NSImage.init(contentsOf:)))
+        }
+        aboutWindow?.showWindow(nil)
     }
 
     @objc private func selectLanguage(_ sender: NSMenuItem) {

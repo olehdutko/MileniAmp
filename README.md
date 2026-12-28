@@ -37,7 +37,7 @@ MileniAmp — нативний аудіоплеєр для macOS. Відтвор
 
 Liquid Glass вбудовано. Для імпорту відкрийте **Вигляд → Керувати скінами… → Додати скіни…**, виберіть архів `.wsz`, `.wal` або `.zip` і натисніть **Застосувати**. MileniAmp показує графіку сумісних Classic-скінів і статичних макетів Modern. Динамічні макети та сценарії MAKI наразі не підтримуються. Спробуйте [класичний скін Skin the Library](Skins/README.md).
 
-MileniAmp відтворює вибрані вами файли й не збирає телеметрію. Код поширюється за [ліцензією MIT](LICENSE). [Повідомлення про сторонні компоненти](THIRD_PARTY_NOTICES.md).
+У меню **MileniAmp → Про MileniAmp** є номер збірки, ручна перевірка релізів GitHub і посилання на гуманітарний фонд Stand by Ukraine. MileniAmp відтворює вибрані вами файли й не збирає телеметрію. Код поширюється за [ліцензією MIT](LICENSE). [Повідомлення про сторонні компоненти](THIRD_PARTY_NOTICES.md).
 
 ## English
 
@@ -74,4 +74,4 @@ Tested audio samples include MP3, FLAC, PCM WAV and AIFF, and AAC and ALAC in M4
 
 Liquid Glass is built in. To import a skin, choose **View → Manage Skins… → Add Skins…**, select a `.wsz`, `.wal`, or `.zip` archive, then click **Apply**. MileniAmp displays artwork from compatible Classic skins and static Modern layouts. Dynamic layouts and MAKI scripts are currently unsupported. Try the [Skin the Library Classic skin](Skins/README.md).
 
-MileniAmp plays the files you select and collects no telemetry. The source code is available under the [MIT license](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md).
+Choose **MileniAmp → About MileniAmp** to see the build number, check GitHub for a new release, or visit the Stand by Ukraine humanitarian foundation. MileniAmp plays the files you select and collects no telemetry. The source code is available under the [MIT license](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md).

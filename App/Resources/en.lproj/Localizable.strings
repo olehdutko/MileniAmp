@@ -187,3 +187,14 @@
 "language.restartError" = "MileniAmp could not restart to change the language.";
 
 "ok" = "OK";
+
+"about.title" = "About MileniAmp";
+"about.version" = "Version %@ (build %@)";
+"about.checkUpdates" = "Check for Updates";
+"about.checking" = "Checking for updates…";
+"about.upToDate" = "You’re up to date.";
+"about.updateAvailable" = "MileniAmp %@ is available.";
+"about.updateFailed" = "Could not check for updates. Try again or visit GitHub Releases.";
+"about.viewRelease" = "Open GitHub Releases";
+"about.ukraineMessage" = "Russia’s war against Ukraine has displaced families and left civilians in need of urgent help. If you can, donate to Stand by Ukraine to support humanitarian aid.";
+"about.donate" = "Donate to Stand by Ukraine";

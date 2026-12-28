@@ -187,3 +187,14 @@
 "language.restartError" = "Не вдалося перезапустити MileniAmp для зміни мови.";
 
 "ok" = "Гаразд";
+
+"about.title" = "Про MileniAmp";
+"about.version" = "Версія %@ (збірка %@)";
+"about.checkUpdates" = "Перевірити оновлення";
+"about.checking" = "Перевіряємо оновлення…";
+"about.upToDate" = "У вас найновіша версія.";
+"about.updateAvailable" = "Доступна версія MileniAmp %@.";
+"about.updateFailed" = "Не вдалося перевірити оновлення. Спробуйте ще раз або відкрийте розділ релізів GitHub.";
+"about.viewRelease" = "Відкрити релізи GitHub";
+"about.ukraineMessage" = "Війна Росії проти України змусила родини залишити домівки. Цивільні потребують термінової допомоги. Якщо маєте змогу, зробіть внесок до Stand by Ukraine, щоб підтримати гуманітарну допомогу.";
+"about.donate" = "Зробити внесок у Stand by Ukraine";
