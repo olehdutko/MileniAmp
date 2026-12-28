@@ -39,8 +39,17 @@ final class RetroAmpUITests: XCTestCase {
         XCTAssertTrue(enabled.exists)
         enabled.click()
         XCTAssertEqual(enabled.value as? Int, 1)
-        XCTAssertTrue(eq.sliders["eq.preamp"].isHittable)
+        let preamp = eq.sliders["eq.preamp"]
+        XCTAssertTrue(preamp.isHittable)
+        XCTAssertEqual(preamp.label, "Preamp")
         XCTAssertTrue(eq.sliders["eq.band.9"].isHittable)
+        let close = eq.buttons["glass.close"]
+        for identifier in ["eq.save", "eq.delete"] {
+            let control = eq.buttons[identifier]
+            XCTAssertTrue(control.exists)
+            XCTAssertLessThan(control.frame.maxX, close.frame.minX)
+            XCTAssertTrue(eq.frame.contains(control.frame))
+        }
     }
 
     func testClosingPlayerQuitsAndRestoresVisiblePanelsOnRelaunch() throws {

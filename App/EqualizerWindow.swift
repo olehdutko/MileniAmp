@@ -17,11 +17,14 @@ final class EqualizerWindow: NSWindowController {
     private weak var bandsView: NSStackView?
     private weak var toolbarView: NSStackView?
     private var glassControlPlate: NSView?
+    private var toolbarWidth: NSLayoutConstraint?
+    private var glassTitleClearance: NSLayoutConstraint?
+    private var glassAppearance = false
     private var sliders: [NSSlider] = []
     private var readouts: [NSTextField] = []
     private var presets: EqualizerPresets?
     private weak var content: NSView?
-    private weak var layout: NSView?
+    private weak var layout: NSStackView?
     private var graphics: ClassicEqualizerView?
     private var graphicsID: UUID?
     private(set) var modernView: ModernSkinView?
@@ -106,11 +109,16 @@ final class EqualizerWindow: NSWindowController {
         layout.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(layout)
         self.layout = layout
+        glassTitleClearance = layout.topAnchor.constraint(equalTo: content.topAnchor, constant: 33)
+        let centered = layout.centerYAnchor.constraint(equalTo: content.centerYAnchor)
+        centered.priority = .defaultHigh
+        let toolbarWidth = toolbar.widthAnchor.constraint(equalTo: layout.widthAnchor)
+        self.toolbarWidth = toolbarWidth
         NSLayoutConstraint.activate([
             layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
             layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
-            layout.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            toolbar.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            centered,
+            toolbarWidth,
             bands.widthAnchor.constraint(equalTo: layout.widthAnchor),
             footer.widthAnchor.constraint(equalTo: layout.widthAnchor)
         ])
@@ -121,6 +129,7 @@ final class EqualizerWindow: NSWindowController {
         button.target = self
         button.action = action
         button.setAccessibilityIdentifier(key)
+        button.setAccessibilityLabel(localized(key))
     }
 
     private func column(label: String, id: String, accessibility: String? = nil) -> NSStackView {
@@ -157,13 +166,41 @@ final class EqualizerWindow: NSWindowController {
             glassControlPlate = GlassControlPlate(behind: toolbarView, in: layout)
         }
         glassControlPlate?.isHidden = !glass
-        for button in [save, remove] {
+        layout?.spacing = glass ? 15 : 18
+        toolbarWidth?.constant = glass ? -52 : 0
+        glassTitleClearance?.isActive = glass
+        if glassAppearance != glass {
+            glassAppearance = glass
+            enabled.setButtonType(glass ? .pushOnPushOff : .switch)
+            enabled.isBordered = !glass
+            enabled.imagePosition = .imageLeading
+            enabled.setAccessibilityRole(.checkBox)
+            enabled.state = backend.isEQEnabled ? .on : .off
+        }
+        updateEnableButtonAppearance()
+        for (button, symbol) in [(save, "square.and.arrow.down"), (remove, "trash")] {
             button.bezelStyle = glass ? .rounded : .automatic
-            button.font = .systemFont(ofSize: 13, weight: glass ? .semibold : .regular)
+            button.image = glass ? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) : nil
+            button.imagePosition = glass ? .imageOnly : .noImage
+            button.toolTip = glass ? button.title : nil
         }
         bandsView?.wantsLayer = true
         bandsView?.layer?.backgroundColor = glass ? NSColor(srgbRed: 0.025, green: 0.08, blue: 0.15, alpha: 0.7).cgColor : nil
         bandsView?.layer?.cornerRadius = glass ? 13 : 0
+    }
+
+    private func updateEnableButtonAppearance() {
+        guard glassAppearance else {
+            enabled.image = nil
+            enabled.contentTintColor = nil
+            enabled.setAccessibilityValue(nil)
+            return
+        }
+        let on = enabled.state == .on
+        let symbol = NSImage(systemSymbolName: on ? "power.circle.fill" : "power.circle", accessibilityDescription: nil)
+        enabled.image = symbol?.withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
+        enabled.contentTintColor = on ? NSColor(srgbRed: 0.55, green: 0.84, blue: 1, alpha: 1) : .secondaryLabelColor
+        enabled.setAccessibilityValue(on ? 1 : 0)
     }
 
     func applySkin(_ theme: ThemeManifest?) -> PanelArtwork? {
@@ -253,6 +290,7 @@ final class EqualizerWindow: NSWindowController {
 
     func refresh() {
         enabled.state = backend.isEQEnabled ? .on : .off
+        updateEnableButtonAppearance()
         let settings = backend.eqSettings
         let gains = [settings.preamp] + settings.gains
         let available = [true] + backend.availableEQBands
