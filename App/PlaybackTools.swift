@@ -119,6 +119,116 @@ private final class MiniPlayerContentView: NSView {
     }
 }
 
+struct TrackMetadata: Sendable {
+    var artist: String?
+    var album: String?
+    var title: String?
+
+    var searchFields: [String] { [artist, album, title].compactMap { $0 } }
+}
+
+@MainActor
+final class TrackMetadataIndex {
+    private struct Source: Sendable, Equatable {
+        let entry: QueueEntry
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.entry.url == rhs.entry.url && lhs.entry.bookmark == rhs.entry.bookmark
+                && lhs.entry.bookmarkHasSecurityScope == rhs.entry.bookmarkHasSecurityScope
+                && lhs.entry.requiresBookmark == rhs.entry.requiresBookmark
+        }
+    }
+
+    private var sources: [URL: Source] = [:]
+    private var orderedURLs: [URL] = []
+    private var loaded: [URL: TrackMetadata] = [:]
+    private var reading: Task<Void, Never>?
+    var onChange: (() -> Void)?
+
+    subscript(url: URL) -> TrackMetadata { loaded[url] ?? TrackMetadata() }
+
+    func update(_ entries: [QueueEntry]) {
+        var next: [URL: Source] = [:]
+        var order: [URL] = []
+        for entry in entries {
+            let url = entry.url
+            if let existing = next[url] {
+                if existing.entry.bookmark == nil && entry.bookmark != nil { next[url] = Source(entry: entry) }
+            } else {
+                order.append(url)
+                next[url] = Source(entry: entry)
+            }
+        }
+        guard next != sources || order != orderedURLs else { return }
+        let invalidated = Set(loaded.keys.filter { next[$0] == nil || next[$0] != sources[$0] })
+        for url in invalidated { loaded.removeValue(forKey: url) }
+        sources = next
+        orderedURLs = order
+        if !invalidated.isEmpty { onChange?() }
+        readNextBatch()
+    }
+
+    private func readNextBatch() {
+        guard reading == nil else { return }
+        let batch = Array(orderedURLs.lazy.filter { self.loaded[$0] == nil }.compactMap { self.sources[$0] }.prefix(24))
+        guard !batch.isEmpty else { return }
+        reading = Task.detached(priority: .utility) { [weak self] in
+            var result: [(Source, TrackMetadata)] = []
+            for source in batch {
+                guard !Task.isCancelled else { return }
+                result.append((source, await Self.read(source.entry)))
+            }
+            await self?.accept(result)
+        }
+    }
+
+    private func accept(_ result: [(Source, TrackMetadata)]) {
+        var updated = false
+        for (source, tags) in result where sources[source.entry.url] == source {
+            loaded[source.entry.url] = tags
+            updated = updated || !tags.searchFields.isEmpty
+        }
+        reading = nil
+        if updated { onChange?() }
+        readNextBatch()
+    }
+
+    private nonisolated static func read(_ entry: QueueEntry) async -> TrackMetadata {
+        guard let access = try? entry.openPlaybackAccess() else { return TrackMetadata() }
+        let asset = AVURLAsset(url: access.url)
+        let items = (try? await asset.load(.commonMetadata)) ?? []
+        var tags = await fill(TrackMetadata(), from: items)
+        if tags.searchFields.count < 3,
+           let formats = try? await asset.load(.availableMetadataFormats) {
+            for format in formats where tags.searchFields.count < 3 {
+                guard let additional = try? await asset.loadMetadata(for: format) else { continue }
+                tags = await fill(tags, from: additional)
+            }
+        }
+        withExtendedLifetime(access) {}
+        return tags
+    }
+
+    private nonisolated static func fill(_ existing: TrackMetadata, from items: [AVMetadataItem]) async -> TrackMetadata {
+        var tags = existing
+        for item in items {
+            switch item.commonKey {
+            case .commonKeyArtist where tags.artist == nil: tags.artist = await text(item)
+            case .commonKeyAlbumName where tags.album == nil: tags.album = await text(item)
+            case .commonKeyTitle where tags.title == nil: tags.title = await text(item)
+            default: break
+            }
+        }
+        return tags
+    }
+
+    private nonisolated static func text(_ item: AVMetadataItem) async -> String? {
+        let value = (try? await item.load(.stringValue))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value, !value.isEmpty else { return nil }
+        return String(value.prefix(512)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
 @MainActor
 final class QueueBrowser: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     private let player: PlayerController
@@ -128,11 +238,11 @@ final class QueueBrowser: NSWindowController, NSTableViewDataSource, NSTableView
     private var folderID: UUID?
     private var contents: [QueueEntry] = []
     private var results: [QueueEntry] = []
-    private var tags: [URL: [String]] = [:]
-    private var indexing: Task<Void, Never>?
+    private let metadata: TrackMetadataIndex
 
-    init(player: PlayerController) {
+    init(player: PlayerController, metadata: TrackMetadataIndex) {
         self.player = player
+        self.metadata = metadata
         let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 450, height: 325),
                             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: panel)
@@ -197,48 +307,15 @@ final class QueueBrowser: NSWindowController, NSTableViewDataSource, NSTableView
             contents = next
             filter()
         }
-        guard indexing == nil else { return }
-        var seen = Set<URL>()
-        let files = next.filter { tags[$0.url] == nil && seen.insert($0.url).inserted }
-        guard !files.isEmpty else { return }
-        indexing = Task.detached(priority: .utility) { [weak self] in
-            var batch: [URL: [String]] = [:]
-            for entry in files {
-                guard !Task.isCancelled else { return }
-                batch[entry.url] = await Self.metadata(for: entry)
-                if batch.count >= 16 {
-                    await self?.accept(batch)
-                    batch.removeAll(keepingCapacity: true)
-                }
-            }
-            await self?.accept(batch, done: true)
-        }
     }
 
-    private nonisolated static func metadata(for entry: QueueEntry) async -> [String] {
-        guard let access = try? entry.openPlaybackAccess() else { return [] }
-        let asset = AVURLAsset(url: access.url)
-        let metadata = (try? await asset.load(.commonMetadata)) ?? []
-        var strings: [String] = []
-        for item in metadata where [.commonKeyTitle, .commonKeyArtist, .commonKeyAlbumName].contains(item.commonKey) {
-            if let value = try? await item.load(.stringValue), !value.isEmpty { strings.append(value) }
-        }
-        withExtendedLifetime(access) {}
-        return strings
-    }
-
-    private func accept(_ batch: [URL: [String]], done: Bool = false) {
-        tags.merge(batch) { _, new in new }
-        if !search.stringValue.isEmpty { filter() }
-        if done {
-            indexing = nil
-            refresh()
-        }
+    func refreshMetadata() {
+        if window?.isVisible == true { filter() }
     }
 
     private func filter() {
         let selected = results.indices.contains(table.selectedRow) ? results[table.selectedRow].id : nil
-        results = contents.filter { $0.matchesSearch(search.stringValue, metadata: tags[$0.url] ?? []) }
+        results = contents.filter { $0.matchesSearch(search.stringValue, metadata: metadata[$0.url].searchFields) }
         table.reloadData()
         if let row = results.firstIndex(where: { $0.id == selected }) ?? results.indices.first {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -268,7 +345,7 @@ final class QueueBrowser: NSWindowController, NSTableViewDataSource, NSTableView
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let entry = results[row]
-        let label = NSTextField(labelWithString: entry.title ?? entry.url.deletingPathExtension().lastPathComponent)
+        let label = NSTextField(labelWithString: metadata[entry.url].title ?? entry.title ?? entry.url.deletingPathExtension().lastPathComponent)
         label.lineBreakMode = .byTruncatingTail
         return label
     }

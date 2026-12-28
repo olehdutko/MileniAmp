@@ -58,6 +58,10 @@
 "playlist.readError" = "Could not read this playlist.";
 "playlist.writeError" = "Could not save this playlist.";
 "playlist.unavailable" = "%@ (Unavailable)";
+"playlist.fields" = "Artist · Album · Track";
+"playlist.artistValue" = "Artist — %@";
+"playlist.albumValue" = "Album — %@";
+"playlist.noMetadata" = "Unknown";
 "equalizer" = "Equalizer";
 "eq.short" = "EQ";
 "eq.showDrawer" = "Open equalizer drawer";

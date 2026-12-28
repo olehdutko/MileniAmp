@@ -129,7 +129,7 @@ MUST — критерій випуску; SHOULD — реалізувати аб
 | FR-014 | Double-click entry | Вибраний track відкривається і грає |
 | FR-015 | Import M3U/M3U8/PLS | Relative paths відносно плейлиста; missing entries з diagnostics |
 | FR-016 | Export M3U8 та PLS | Round-trip зберігає порядок, дублікати й доступні локальні paths |
-| FR-017 | Playlist indicators | Count, current marker, known duration sum із ознакою неповноти |
+| FR-017 | Playlist indicators | Count, current marker, known duration sum із ознакою неповноти. Рядок показує виконавця, альбом і назву треку з локальних тегів різними відтінками. Суміжні блоки перемикають відтінок фону на межі папки або відомого альбому. |
 | FR-018 | Save/restore queue | Після relaunch черга зберігається; не autoplay |
 
 **AC-05:** Given два записи з одним URL, When видалено один QueueEntryID, Then другий лишається.

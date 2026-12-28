@@ -58,6 +58,10 @@
 "playlist.readError" = "Не вдалося прочитати цей плейлист.";
 "playlist.writeError" = "Не вдалося зберегти цей плейлист.";
 "playlist.unavailable" = "%@ (недоступний)";
+"playlist.fields" = "Виконавець · Альбом · Трек";
+"playlist.artistValue" = "Виконавець — %@";
+"playlist.albumValue" = "Альбом — %@";
+"playlist.noMetadata" = "Невідомо";
 "equalizer" = "Еквалайзер";
 "eq.short" = "EQ";
 "eq.showDrawer" = "Відкрити панель еквалайзера";

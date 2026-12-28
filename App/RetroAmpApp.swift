@@ -61,7 +61,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var playlist: PlaylistWindow?
     private var equalizer: EqualizerWindow?
     private var miniPlayer: MiniPlayer?
-    private lazy var queueBrowser = QueueBrowser(player: player)
+    private let trackMetadata = TrackMetadataIndex()
+    private lazy var queueBrowser = QueueBrowser(player: player, metadata: trackMetadata)
     private lazy var folderPlaylists = FolderPlaylists(player: player)
     private var folderMenu: NSMenu?
     private var folderTimer: Timer?
@@ -126,12 +127,19 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.backend.prepareForSleep() }
         }
+        trackMetadata.onChange = { [weak self] in
+            self?.playlist?.refreshMetadata()
+            self?.queueBrowser.refreshMetadata()
+        }
+        trackMetadata.update(player.state.entries)
         player.onChange = { [weak self] in
-            self?.refresh()
-            self?.playlist?.refresh()
-            self?.queueBrowser.refresh()
-            self?.equalizer?.refresh()
-            self?.media?.update()
+            guard let self else { return }
+            self.trackMetadata.update(self.player.state.entries)
+            self.refresh()
+            self.playlist?.refresh()
+            self.queueBrowser.refresh()
+            self.equalizer?.refresh()
+            self.media?.update()
         }
         openDocuments(pendingURLs)
         pendingURLs.removeAll()
@@ -751,7 +759,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let isFirstOpen = playlist == nil
         if isFirstOpen {
-            let controller = PlaylistWindow(player: player)
+            let controller = PlaylistWindow(player: player, metadata: trackMetadata)
             if let window = controller.window {
                 panels.register(window, as: .playlist)
             }

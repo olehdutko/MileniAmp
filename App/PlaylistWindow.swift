@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     private let player: PlayerController
+    private let metadata: TrackMetadataIndex
     private let table = PlaylistTable()
     private let scroll = NSScrollView()
     private let columnHeader = NSTableHeaderView()
@@ -26,6 +27,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private let remove = NSButton()
     private let clear = NSButton()
     private var entries: [QueueEntry] = []
+    private var groups: [Int] = []
     private var activeID: UUID?
     private var palette = ThemePalette.graphite
     private var glassAppearance = false
@@ -38,8 +40,9 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private var importTask: Task<ImportBatch, any Error>?
     private let rowType = NSPasteboard.PasteboardType("local.retroamp.playlist-entry")
 
-    init(player: PlayerController) {
+    init(player: PlayerController, metadata: TrackMetadataIndex) {
         self.player = player
+        self.metadata = metadata
         let window = RetroAmpPanelWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 300),
             styleMask: [.titled, .closable, .resizable],
@@ -58,7 +61,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     private func configureWindow(_ window: NSWindow) {
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("track"))
-        column.title = localized("track")
+        column.title = localized("playlist.fields")
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
@@ -337,9 +340,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             let selection = selectedIDs
             entries = state.entries
             activeID = state.active?.id
-            table.reloadData()
-            table.selectRowIndexes(IndexSet(entries.indices.filter { selection.contains(entries[$0].id) }),
-                                   byExtendingSelection: false)
+            reloadRows(keeping: selection)
         }
         let duration = state.durationSummary
         let total = Int(duration.known.rounded(.down))
@@ -353,6 +354,18 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         classicView?.refresh(summary: footer.stringValue, accessibilityLabel: summaryLabel,
                              color: palette.foreground.appKit)
         updateButtons()
+    }
+
+    func refreshMetadata() {
+        guard !entries.isEmpty else { return }
+        reloadRows(keeping: selectedIDs)
+    }
+
+    private func reloadRows(keeping selection: Set<UUID>) {
+        groups = PlaylistGroups.indices(for: entries.map(\.url)) { self.metadata[$0].album }
+        table.reloadData()
+        table.selectRowIndexes(IndexSet(entries.indices.filter { selection.contains(entries[$0].id) }),
+                               byExtendingSelection: false)
     }
 
     private var selectedIDs: Set<UUID> {
@@ -374,51 +387,83 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let entry = entries[row]
+        let tags = metadata[entry.url]
         let active = entry.id == activeID
-        let name = entry.title ?? entry.url.deletingPathExtension().lastPathComponent
-        let displayedName = entry.isUnavailable ? String(format: localized("playlist.unavailable"), name) : name
-        let label = NSTextField(labelWithString: active ? "▶  " + displayedName : displayedName)
+        let name = tags.title ?? entry.title ?? entry.url.deletingPathExtension().lastPathComponent
+        let title = entry.isUnavailable ? String(format: localized("playlist.unavailable"), name) : name
+
+        let font: NSFont
         if classicView != nil {
-            label.font = palette.playlistFontName.flatMap { NSFont(name: $0, size: 9) } ?? .systemFont(ofSize: 9)
+            font = palette.playlistFontName.flatMap { NSFont(name: $0, size: 9) } ?? .systemFont(ofSize: 9)
         } else if glassAppearance {
-            label.font = NSFont(name: "Menlo-Regular", size: 17) ?? .monospacedSystemFont(ofSize: 17, weight: .regular)
+            font = NSFont(name: "Menlo-Regular", size: 17) ?? .monospacedSystemFont(ofSize: 17, weight: .regular)
+        } else {
+            font = .systemFont(ofSize: NSFont.systemFontSize)
         }
         let skinColors = modernView?.playlistColors
-        let ink = active ? skinColors?.current ?? (classicView != nil ? palette.playing : palette.foreground)
-            : skinColors?.text ?? palette.foreground
-        label.textColor = entry.isUnavailable ? .secondaryLabelColor : ink.appKit
-        label.setAccessibilityLabel(active ? String(format: localized("playlist.current"), displayedName) : displayedName)
-        guard modernView != nil else {
-            label.lineBreakMode = .byTruncatingMiddle
-            label.toolTip = entry.url.lastPathComponent
+        let baseInk = (skinColors?.text ?? palette.foreground).appKit
+        let currentInk = (skinColors?.current ?? (classicView != nil ? palette.playing : palette.foreground)).appKit
+        let lightInk = baseInk.usingColorSpace(.sRGB).map {
+            $0.redComponent * 0.2126 + $0.greenComponent * 0.7152 + $0.blueComponent * 0.0722 >= 0.5
+        } ?? true
+        let artistTone = lightInk ? NSColor(srgbRed: 0.55, green: 0.82, blue: 1, alpha: 1)
+            : NSColor(srgbRed: 0.09, green: 0.33, blue: 0.49, alpha: 1)
+        let albumTone = lightInk ? NSColor(srgbRed: 0.83, green: 0.70, blue: 0.97, alpha: 1)
+            : NSColor(srgbRed: 0.42, green: 0.23, blue: 0.50, alpha: 1)
+
+        func field(_ value: String, color: NSColor, id: String, accessibility: String) -> NSTextField {
+            let label = NSTextField(labelWithString: value)
+            label.font = font
+            label.textColor = color
+            label.setAccessibilityIdentifier(id)
+            label.setAccessibilityLabel(accessibility)
+            label.lineBreakMode = .byTruncatingTail
+            label.maximumNumberOfLines = 1
+            label.allowsExpansionToolTips = false
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.translatesAutoresizingMaskIntoConstraints = false
             return label
         }
 
-        label.lineBreakMode = .byTruncatingTail
-        label.maximumNumberOfLines = 1
-        label.allowsExpansionToolTips = false
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let artist = field(tags.artist ?? "—", color: baseInk.blended(withFraction: 0.78, of: artistTone) ?? artistTone,
+                           id: "playlist.artist", accessibility: String(format: localized("playlist.artistValue"),
+                                                                        tags.artist ?? localized("playlist.noMetadata")))
+        let album = field(tags.album ?? "—", color: baseInk.blended(withFraction: 0.78, of: albumTone) ?? albumTone,
+                          id: "playlist.album", accessibility: String(format: localized("playlist.albumValue"),
+                                                                       tags.album ?? localized("playlist.noMetadata")))
+        let titleColor = entry.isUnavailable ? NSColor.secondaryLabelColor : (active ? currentInk : baseInk)
+        let titleField = field(active ? "▶  " + title : title, color: titleColor, id: "playlist.track",
+                               accessibility: active ? String(format: localized("playlist.current"), title) : title)
+
         let cell = NSView()
         cell.clipsToBounds = true
-        cell.addSubview(label)
-        let scrollbarGutter = scroll.scrollerStyle == .overlay
+        if modernView == nil {
+            cell.toolTip = [tags.artist, tags.album, title].compactMap { $0 }.joined(separator: " — ")
+        }
+        for label in [artist, album, titleField] {
+            cell.addSubview(label)
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
+        }
+        let scrollbarGutter = modernView != nil && scroll.scrollerStyle == .overlay
             ? NSScroller.scrollerWidth(for: scroll.verticalScroller?.controlSize ?? .regular, scrollerStyle: .overlay)
             : 0
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
-            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -scrollbarGutter),
-            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            artist.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            artist.widthAnchor.constraint(equalTo: cell.widthAnchor, multiplier: 0.27),
+            album.leadingAnchor.constraint(equalTo: artist.trailingAnchor, constant: 8),
+            album.widthAnchor.constraint(equalTo: cell.widthAnchor, multiplier: 0.30),
+            titleField.leadingAnchor.constraint(equalTo: album.trailingAnchor, constant: 8),
+            titleField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4 - scrollbarGutter)
         ])
         return cell
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        if let selection = modernView?.playlistColors?.selection {
-            return ClassicPlaylistRow(color: selection.appKit)
-        }
-        guard classicView != nil else { return nil }
-        return ClassicPlaylistRow(color: (palette.playlistSelection ?? palette.accent).appKit)
+        let selection = modernView?.playlistColors?.selection?.appKit ??
+            (classicView == nil ? nil : (palette.playlistSelection ?? palette.accent).appKit)
+        let group = groups.indices.contains(row) ? groups[row] : 0
+        let beginsGroup = row > 0 && groups.indices.contains(row) && group != groups[row - 1]
+        return PlaylistGroupRow(group: group, beginsGroup: beginsGroup, selection: selection)
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -720,17 +765,38 @@ private final class PlaylistTable: NSTableView {
 }
 
 
-private final class ClassicPlaylistRow: NSTableRowView {
-    private let selectionColor: NSColor
+private final class PlaylistGroupRow: NSTableRowView {
+    private let tint: NSColor
+    private let beginsGroup: Bool
+    private let selectionColor: NSColor?
 
-    init(color: NSColor) {
-        selectionColor = color
+    init(group: Int, beginsGroup: Bool, selection: NSColor?) {
+        tint = group.isMultiple(of: 2)
+            ? NSColor(srgbRed: 0.29, green: 0.59, blue: 0.84, alpha: 1)
+            : NSColor(srgbRed: 0.65, green: 0.42, blue: 0.81, alpha: 1)
+        self.beginsGroup = beginsGroup
+        selectionColor = selection
         super.init(frame: .zero)
     }
 
     required init?(coder: NSCoder) { nil }
 
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        tint.withAlphaComponent(0.14).setFill()
+        dirtyRect.intersection(bounds).fill()
+        if beginsGroup {
+            tint.withAlphaComponent(0.68).setFill()
+            let y = isFlipped ? bounds.minY : bounds.maxY - 1
+            CGRect(x: bounds.minX, y: y, width: bounds.width, height: 1).intersection(dirtyRect).fill()
+        }
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
+        guard let selectionColor else {
+            super.drawSelection(in: dirtyRect)
+            return
+        }
         selectionColor.setFill()
         dirtyRect.fill()
     }
