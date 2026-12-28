@@ -1,137 +1,73 @@
 # MileniAmp
 
-Нативний локальний аудіоплеєр для macOS. Застосунок відтворює локальні файли, підтримує чергу, випадковий порядок, повтор, баланс і окреме вікно плейлиста.
+[Українська](#українська) · [English](#english)
 
-## Завантаження
+## Українська
 
-[Завантажити MileniAmp для macOS](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip)
-або переглянути [усі релізи](https://github.com/olehdutko/MileniAmp/releases).
+MileniAmp — нативний аудіоплеєр для macOS. Відтворюйте свої файли, керуйте чергою й оформлюйте плеєр вбудованою темою Liquid Glass або сумісними скінами Winamp.
 
-Збірка призначена для Mac з Apple Silicon (M1 або новішим) і macOS 14+.
-Розпакуйте ZIP, щоб отримати `MileniAmp.app`. Збірка має локальний підпис
-і не пройшла нотаризацію Apple, тому macOS може заблокувати перший запуск.
-[Документація Apple про відкриття застосунків](https://support.apple.com/en-us/102445).
+### Завантаження та встановлення
 
-[Приклад класичного скіну та інструкція з імпорту](Skins/README.md).
+[**Завантажити MileniAmp для macOS**](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip) · [Усі релізи](https://github.com/olehdutko/MileniAmp/releases)
 
-## Вбудований скін Liquid Glass
+Потрібен Mac з Apple Silicon (M1 або новішим) і macOS 14 або новішою. Розпакуйте ZIP, перенесіть `MileniAmp.app` у «Програми» й відкрийте його. Збірка має локальний підпис і очікує на нотаризацію Apple. Якщо macOS блокує перший запуск, скористайтеся [інструкцією Apple](https://support.apple.com/uk-ua/102445).
 
-Плеєр, еквалайзер і плейлист мають фігурні сині панелі з прозорими зрізами,
-моноширинний дисплей і золотий акцент на кнопці відтворення.
-Тему можна вибрати через **Вигляд → Тема → Liquid Glass**.
-Типовий масштаб панелей становить 70% від розміру макета, а назви треків
-мають збільшений шрифт. Переміщення плеєра переносить усі відкриті панелі.
-Нижній правий кут найнижчої панелі змінює їхній спільний масштаб.
-Права й нижня межі плейлиста окремо змінюють його ширину й висоту.
-Підсуньте панель до сусіднього краю, щоб вона вирівнялась і пристикувалась.
-Стик зберігається під час масштабування. Для від’єднання відтягніть панель мишею.
+### Керування
 
+| Клавіші | Дія |
+| --- | --- |
+| ⌘O | Відкрити аудіофайл |
+| ⇧⌘O | Відкрити файл і почати відтворення |
+| Пробіл | Відтворити або призупинити |
+| ⌘L | Показати або приховати плейлист |
+| ⌘F | Знайти трек у черзі за назвою, виконавцем або альбомом |
+| ⌘E | Показати або приховати еквалайзер |
+| ⇧⌘M | Перемкнути повний плеєр і мініплеєр |
+| ⇧⌘T | Відкрити керування скінами |
 
-## Пошук, мініплеєр і локальні автоплейлисти
+- **Плейлист.** Додавайте файли й папки, перетягуйте треки для зміни порядку та імпортуйте M3U, M3U8 або PLS. Експорт доступний у M3U8 і PLS. Виконавець, альбом і назва треку мають різні відтінки в одному рядку. Наведіть курсор на рядок на 8 секунд, щоб переглянути доступні метадані.
+- **Відтворення.** Є перемішування, повтор, десятисмуговий еквалайзер із пресетами й профілями для аудіовиходів, а також перехід без паузи між сумісними треками. Після перезапуску натисніть **Відтворити**, щоб продовжити з попередньої позиції.
+- **Папки та вікна.** Через **Файл → Автоплейлисти з папок** можна відкрити плейлист, що оновлюється зі вмістом вибраної папки. У Liquid Glass підсуньте панель до краю сусідньої, щоб з’єднати їх. Нижній правий кут найнижчої панелі змінює спільний масштаб, права й нижня межі плейлиста змінюють його розміри. Мініплеєр залишається поверх звичайних вікон. Подвійний клік по його фону повертає повний плеєр.
 
-- **⌘F** відкриває пошук у черзі за назвою, виконавцем або альбомом. Теги читаються локально у фоновому режимі. Стрілки змінюють вибір, Return запускає вибраний трек.
-- **⇧⌘M** перемикає між повним плеєром і мініплеєром Liquid Glass. Подвійний клік по фону мініплеєра повертає раніше відкриті панелі. Компактне вікно мініплеєра залишається поверх звичайних вікон. Черга й відтворення зберігаються при перемиканні.
-- **Файл → Автоплейлисти з папок** дає змогу вибрати папку та відкрити її плейлист. MileniAmp перевіряє папку та вкладені папки приблизно кожні п’ять секунд. «Припинити відстеження» прибирає відповідні записи з черги, зберігаючи файли на диску.
-- Еквалайзер запам’ятовує останні параметри й стан для кожного стандартного аудіовиходу macOS. Під час перемикання пристрою MileniAmp застосовує його профіль.
-- Сумісні сусідні треки автоматично плануються на одному аудіовузлі для відтворення без пауз. Для треків із різними форматами декодованого PCM діє звичайний перехід.
+Перевірені приклади аудіоформатів: MP3, FLAC, WAV і AIFF з PCM, AAC та ALAC у контейнері M4A. Сумісність залежить від кодека й параметрів файлу.
 
-## Запуск
+### Скіни
 
-Цільова платформа — macOS 14+ на Apple Silicon. Локальну збірку перевірено на macOS 26.5.1 з Xcode 26.1.1 і Swift 6.2.1.
+Liquid Glass вбудовано. Для імпорту відкрийте **Вигляд → Керувати скінами… → Додати скіни…**, виберіть архів `.wsz`, `.wal` або `.zip` і натисніть **Застосувати**. MileniAmp показує графіку сумісних Classic-скінів і статичних макетів Modern. Динамічні макети та сценарії MAKI наразі не підтримуються. Спробуйте [класичний скін Skin the Library](Skins/README.md).
 
-Відкрийте `MileniAmp.xcodeproj` в Xcode та запустіть схему **MileniAmp** (⌘R). З термінала:
+MileniAmp відтворює вибрані вами файли й не збирає телеметрію. Код поширюється за [ліцензією MIT](LICENSE). [Повідомлення про сторонні компоненти](THIRD_PARTY_NOTICES.md).
 
-```sh
-Scripts/build.sh
-open build/Build/Products/Debug/MileniAmp.app
-```
+## English
 
-Виберіть **Файл → Відкрити файл…** (⌘O), потім натисніть **Відтворити** або пробіл. ⌘⇧O відкриває файли й одразу запускає перший трек. ⌘. зупиняє відтворення. Finder може відкрити файл через **Відкрити за допомогою → MileniAmp** після реєстрації застосунку в Launch Services.
+MileniAmp is a native macOS audio player. Play your own files, manage the queue, and personalize the player with the built-in Liquid Glass theme or compatible Winamp skins.
 
-Відкрийте **Вигляд → Плейлист** (⌘L), щоб додати файли чи папки, змінити
-порядок треків перетягуванням або вибрати трек подвійним кліком. Плейлист показує виконавця, альбом і назву треку різними відтінками в одному рядку. Після 8 секунд наведення на рядок відкривається підказка з доступними тегами. Фон змінюється на межі папки або альбому. За відсутності тега назви використовується назва з плейлиста або ім’я файлу. У меню **Плейлісти** доступні імпорт M3U, M3U8 і PLS та експорт M3U8 і PLS. Для старих M3U
-можна вибрати резервне кодування Windows-1251 або Windows-1252. Під час
-імпорту папки чи плейлиста кнопка **Додати…** стає кнопкою **Скасувати**.
-Скасування зберігає поточну чергу. **Очистити** зупиняє імпорт і очищує чергу.
+### Download and install
 
-Відкрийте **Вигляд → Еквалайзер** (⌘E) для десяти смуг, передпідсилення,
-bypass і власних пресетів. **Вигляд → Масштаб панелей** задає всім панелям спільний масштаб від 1× до 4×.
-В інших темах перетягніть нижній правий кут, щоб змінити розмір окремої панелі. Плеєр,
-еквалайзер і статичні панелі WAL зберігають пропорції. Нативний та Classic-плейлист
-можна розтягнути по ширині й висоті або масштабувати пропорційно з натиснутою
-клавішею Option. У Modern можна також перетягнути видиму ділянку скіну з
-натиснутою Option. Індивідуальні масштаби відновлюються після перезапуску.
-Посуньте плейлист або еквалайзер до краю сусіднього вікна, щоб приєднати їх
-і пересувати разом.
+[**Download MileniAmp for macOS**](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip) · [All releases](https://github.com/olehdutko/MileniAmp/releases)
 
-Відкрийте **Вигляд → Керувати скінами…** (⇧⌘T). Натисніть **Додати скіни…**
-або перетягніть із Finder один чи кілька локальних скінів Winamp
-(`.wsz`, `.wal` або `.zip`). Виберіть скін і натисніть **Застосувати** або двічі клацніть
-по ньому. У списку позначено активний скін. **Прибрати** видаляє вибраний
-імпортований скін зі списку, зберігаючи архів на диску. Якщо видалити активний
-скін, MileniAmp перемкнеться на Liquid Glass. Останній вибір відновлюється після
-перезапуску. Для швидкого перемикання є також **Вигляд → Тема**.
+Requires a Mac with Apple silicon (M1 or later) and macOS 14 or later. Unzip the download, move `MileniAmp.app` to Applications, and open it. The build is locally signed and awaits Apple notarization. If macOS blocks the first launch, follow [Apple’s instructions](https://support.apple.com/en-us/102445).
 
-Для сумісних класичних архівів MileniAmp показує оригінальні BMP у плеєрі,
-еквалайзері та плейлисті. У бібліотеці їх позначено як «Графічний скін».
-Плейлист використовує рамку й керування зі скіну та кольори з `PLEDIT.TXT`.
-Щоб додати графіку плейлиста до скіну, встановленого попередньою версією,
-повторно імпортуйте вихідний архів і застосуйте новий запис. Режим
-згорнутої панелі, REGION і курсори потребують окремої підтримки.
+### Controls
 
-Скіни Modern (`.wal` або `.zip` із `skin.xml`) використовують оригінальні
-зображення в сумісних статичних макетах плеєра, плейлиста та еквалайзера.
-Плейлист показує реальну чергу в області зі скіну. Еквалайзер підтримує
-preamp і десять смуг. Для повзунків із придатною графікою використовуються
-зображення зі скіну. Для решти під графікою з’являються штатні регулятори.
-Панелі без сумісного макета відображаються в оформленні MileniAmp. Щоб оновити раніше встановлений
-скін Modern, повторно імпортуйте вихідний архів. Динамічні макети й сценарії
-MAKI потребують окремої підтримки.
+| Shortcut | Action |
+| --- | --- |
+| ⌘O | Open an audio file |
+| ⇧⌘O | Open a file and start playback |
+| Space | Play or pause |
+| ⌘L | Show or hide the playlist |
+| ⌘F | Search the queue by track title, artist, or album |
+| ⌘E | Show or hide the equalizer |
+| ⇧⌘M | Switch between the full player and the mini player |
+| ⇧⌘T | Open the skin manager |
 
-**Вигляд → Візуалізація** перемикає спектр, осцилограму або вимикає
-візуалізатор.
+- **Playlist.** Add files and folders, drag tracks to reorder them, and import M3U, M3U8, or PLS playlists. Export to M3U8 or PLS. The artist, album, and track title appear in different shades on a single row. Hover over a row for 8 seconds to see available metadata.
+- **Playback.** Shuffle, repeat, a ten-band equalizer with presets and output profiles, and gapless playback between compatible tracks are available. After restarting, press **Play** to resume from the previous position.
+- **Folders and windows.** Use **File → Folder Playlists** to open a playlist that follows the contents of a selected folder. In Liquid Glass, drag a panel near the edge of another to dock them together. Drag the bottom-right corner of the lowest panel to scale the group, or drag the right and bottom edges of the playlist to resize it. The mini player stays above regular windows. Double-click its background to return to the full player.
 
-MileniAmp відновлює чергу й налаштування після перезапуску. Натисніть
-**Відтворити**, щоб продовжити з попередньої позиції. Якщо файл позначено як
-недоступний, виберіть його в плейлисті й відкрийте **Плейлісти →
-Знайти вибраний файл…**.
+Tested audio samples include MP3, FLAC, PCM WAV and AIFF, and AAC and ALAC in M4A files. Compatibility depends on the codec and file settings.
 
-## Збірка з App Sandbox
+### Skins
 
-Для перевірки security-scoped bookmarks можна зібрати окремий варіант застосунку.
-Він використовує власний контейнер даних.
+Liquid Glass is built in. To import a skin, choose **View → Manage Skins… → Add Skins…**, select a `.wsz`, `.wal`, or `.zip` archive, then click **Apply**. MileniAmp displays artwork from compatible Classic skins and static Modern layouts. Dynamic layouts and MAKI scripts are currently unsupported. Try the [Skin the Library Classic skin](Skins/README.md).
 
-```sh
-xcodebuild build -project MileniAmp.xcodeproj -scheme MileniAmp \
-  -configuration Release -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath build/Sandbox CODE_SIGN_ENTITLEMENTS=App/RetroAmp.entitlements \
-  CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO RETROAMP_BOOKMARK_MODE=scoped \
-  PRODUCT_BUNDLE_IDENTIFIER=local.retroamp.player.sandbox
-open build/Sandbox/Build/Products/Release/MileniAmp.app
-```
-
-Імпортовані скіни зберігаються у файлі `Themes/manifest-v1.json` усередині
-папки даних MileniAmp. Для Sandbox-збірки повний шлях до папки даних
-`~/Library/Containers/local.retroamp.player.sandbox/Data/Library/Application Support/RetroAmp/`.
-У звичайної збірки шлях `~/Library/Application Support/RetroAmp/`.
-Вихідні архіви залишаються в папках, звідки їх імпортовано.
-
-## Перевірки
-
-```sh
-Scripts/test.sh
-RETROAMP_TEST_AUDIO_OUTPUT=1 Scripts/test.sh
-```
-
-Друга команда додає інтеграційні тести з локальним аудіовиходом. Тестові
-файли містять тишу. Нативні UI-тести запускаються зі схеми MileniAmp у Xcode
-(⌘U) або командою:
-
-```sh
-xcodebuild test -project MileniAmp.xcodeproj -scheme MileniAmp \
-  -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO
-```
-
-- [Специфікація](Docs/SDD.md)
-- [Статус реалізації](Docs/IMPLEMENTATION_STATUS.md)
-- [Сумісність аудіоформатів](Docs/COMPATIBILITY.md)
+MileniAmp plays the files you select and collects no telemetry. The source code is available under the [MIT license](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md).

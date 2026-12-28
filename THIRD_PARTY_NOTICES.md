@@ -1,7 +1,6 @@
 # Third-party notices
 
-RetroAmp uses Apple system frameworks through the macOS SDK. FFmpeg was used
-locally to encode silent test fixtures and is not a runtime or build dependency.
+MileniAmp uses Apple system frameworks through the macOS SDK.
 
 ## ZIPFoundation 0.9.20
 

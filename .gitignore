@@ -7,3 +7,9 @@ xcuserdata/
 /Skins/*
 !/Skins/README.md
 !/Skins/Skin the Library.wsz
+
+# Local development documentation and work logs.
+/AGENTS.md
+/Docs/
+/RetroAmp-SDD-v1.0-uk.md
+/retro-player-macos-architecture-uk.md
