@@ -26,6 +26,8 @@ public final class LocalAudioBackend: PlaybackBackend {
 
     private let playback: LocalPlayback
     private var currentAccess: LocalFileAccess?
+    private var following: (id: UUID, access: LocalFileAccess)?
+    private var attemptedFollowingID: UUID?
     private var generation: UInt64 = 0
 
     public convenience init() {
@@ -52,6 +54,12 @@ public final class LocalAudioBackend: PlaybackBackend {
         self.generation = generation
         switch effect {
         case let .load(entry, ticket):
+            if let following, following.id == entry.id, playback.adoptFollowing() {
+                currentAccess = following.access
+                self.following = nil
+                attemptedFollowingID = nil
+                return .loaded(ticket, playback.duration)
+            }
             releaseCurrentFile()
             do {
                 let access = try entry.openPlaybackAccess()
@@ -65,6 +73,8 @@ public final class LocalAudioBackend: PlaybackBackend {
             playback.pause()
             do {
                 try playback.seek(to: seconds)
+                following = nil
+                attemptedFollowingID = nil
                 return .sought(ticket, playback.position)
             } catch {
                 return .failed(ticket, .outputUnavailable)
@@ -87,8 +97,23 @@ public final class LocalAudioBackend: PlaybackBackend {
         return nil
     }
 
+    public func prepareFollowing(_ entry: QueueEntry?) {
+        if let following, following.id != entry?.id || !playback.hasFollowing {
+            playback.discardFollowing()
+            self.following = nil
+            attemptedFollowingID = nil
+        }
+        guard let entry else { attemptedFollowingID = nil; return }
+        guard playback.state == .playing, entry.id != attemptedFollowingID else { return }
+        attemptedFollowingID = entry.id
+        guard let access = try? entry.openPlaybackAccess(), playback.enqueueFollowing(access.url) else { return }
+        following = (entry.id, access)
+    }
+
     private func releaseCurrentFile() {
         playback.unload()
         currentAccess = nil
+        following = nil
+        attemptedFollowingID = nil
     }
 }

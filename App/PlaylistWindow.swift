@@ -612,7 +612,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
     }
 
-    nonisolated private static func audioFiles(in inputs: [URL]) throws -> [URL] {
+    nonisolated static func audioFiles(in inputs: [URL], limit: Int = .max) throws -> [URL] {
         var result: [URL] = []
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
         for input in inputs where input.isFileURL {
@@ -633,12 +633,14 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
                         files.skipDescendants()
                     } else if properties.isRegularFile == true, isAudio(file) {
                         matches.append(file)
+                        if matches.count + result.count > limit { throw CocoaError(.fileReadTooLarge) }
                     }
                 }
                 if let failure { throw failure }
                 result.append(contentsOf: matches.sorted { $0.path < $1.path })
             } else if info.isRegularFile == true, isAudio(input) {
                 result.append(input)
+                if result.count > limit { throw CocoaError(.fileReadTooLarge) }
             }
         }
         return result

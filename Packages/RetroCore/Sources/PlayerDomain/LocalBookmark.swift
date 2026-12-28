@@ -16,6 +16,22 @@ public final class LocalFileAccess: Sendable {
         hasScope = started
     }
 
+    public static func openBookmark(_ bookmark: Data, scoped: Bool) throws -> LocalFileAccess {
+        var options: URL.BookmarkResolutionOptions = [.withoutUI, .withoutMounting]
+        if scoped { options.insert(.withSecurityScope) }
+        var stale = false
+        let candidate = try URL(resolvingBookmarkData: bookmark, options: options,
+                                relativeTo: nil, bookmarkDataIsStale: &stale)
+        guard !stale, candidate.isFileURL else { throw CocoaError(.fileReadNoSuchFile) }
+        return try LocalFileAccess(resolvedURL: candidate, requiresSecurityScope: scoped)
+    }
+
+    public func makeBookmark(readOnlySecurityScope: Bool) throws -> Data {
+        let options: URL.BookmarkCreationOptions = readOnlySecurityScope
+            ? [.withSecurityScope, .securityScopeAllowOnlyReadAccess] : [.withoutImplicitSecurityScope]
+        return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
     deinit {
         if hasScope { url.stopAccessingSecurityScopedResource() }
     }
@@ -26,12 +42,7 @@ public extension QueueEntry {
                              duration: TimeInterval? = nil, isUnavailable: Bool = false,
                              readOnlySecurityScope: Bool = false) -> QueueEntry {
         let access = LocalFileAccess(selectedURL: url)
-        let options: URL.BookmarkCreationOptions = readOnlySecurityScope
-            ? [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
-            : [.withoutImplicitSecurityScope]
-        let bookmark = withExtendedLifetime(access) {
-            try? access.url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
-        }
+        let bookmark = try? access.makeBookmark(readOnlySecurityScope: readOnlySecurityScope)
         return QueueEntry(id: id, url: url, title: title, duration: duration,
                           isUnavailable: isUnavailable, bookmark: bookmark,
                           bookmarkHasSecurityScope: readOnlySecurityScope && bookmark != nil ? true : nil)
@@ -42,13 +53,6 @@ public extension QueueEntry {
             return LocalFileAccess(selectedURL: url)
         }
         guard let bookmark else { throw CocoaError(.fileReadNoSuchFile) }
-        let scoped = bookmarkHasSecurityScope == true
-        var options: URL.BookmarkResolutionOptions = [.withoutUI, .withoutMounting]
-        if scoped { options.insert(.withSecurityScope) }
-        var stale = false
-        let candidate = try URL(resolvingBookmarkData: bookmark, options: options,
-                                relativeTo: nil, bookmarkDataIsStale: &stale)
-        guard !stale, candidate.isFileURL else { throw CocoaError(.fileReadNoSuchFile) }
-        return try LocalFileAccess(resolvedURL: candidate, requiresSecurityScope: scoped)
+        return try LocalFileAccess.openBookmark(bookmark, scoped: bookmarkHasSecurityScope == true)
     }
 }

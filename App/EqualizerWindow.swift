@@ -338,7 +338,18 @@ final class EqualizerWindow: NSWindowController {
         for preset in presets?.items ?? [] {
             presetPicker.menu?.addItem(NSMenuItem(title: preset.name, action: nil, keyEquivalent: ""))
         }
-        presetPicker.selectItem(at: backend.eqSettings == .flat ? 1 : 0)
+        selectMatchingPreset()
+    }
+
+    func outputProfileDidChange() {
+        selectMatchingPreset()
+        refresh()
+    }
+
+    private func selectMatchingPreset() {
+        let settings = backend.eqSettings
+        let saved = presets?.items.firstIndex { $0.settings == settings }
+        presetPicker.selectItem(at: saved.map { $0 + 2 } ?? (settings == .flat ? 1 : 0))
     }
 
     @objc private func selectPreset() {

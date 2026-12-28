@@ -5,6 +5,7 @@ public struct QueueEntry: Identifiable, Codable, Sendable, Equatable {
     public let url: URL
     public var title: String?
     public var duration: TimeInterval?
+    public var watchedFolderID: UUID?
     public var isUnavailable: Bool
     public var bookmark: Data?
     public var bookmarkHasSecurityScope: Bool?
@@ -22,6 +23,13 @@ public struct QueueEntry: Identifiable, Codable, Sendable, Equatable {
         self.requiresBookmark = requiresBookmark
         self.duration = duration.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
     }
+    public func matchesSearch(_ query: String, metadata: [String] = []) -> Bool {
+        let fields = [title ?? "", url.deletingPathExtension().lastPathComponent] + metadata
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            fields.contains { $0.range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+    }
+
 }
 
 public struct Player: Sendable {
@@ -63,6 +71,13 @@ public struct Player: Sendable {
     public private(set) var shuffleEnabled = false
     public var repeatMode: RepeatMode = .off
 
+    public var nextAutomaticEntry: QueueEntry? {
+        guard phase == .playing || phase == .paused else { return nil }
+        var preview = self
+        guard case let .load(entry, _)? = preview.advance(automatic: true).first else { return nil }
+        return entry
+    }
+
     public var durationSummary: (known: TimeInterval, isIncomplete: Bool) {
         (entries.reduce(0) { $0 + ($1.duration ?? 0) }, entries.contains { $0.duration == nil })
     }
@@ -82,6 +97,25 @@ public struct Player: Sendable {
         var ids = Set(entries.map(\.id))
         entries.append(contentsOf: batch.filter { ids.insert($0.id).inserted })
         syncShuffle()
+    }
+
+    public mutating func updateWatchedFolder(_ id: UUID, present: Set<URL>, additions: [QueueEntry]) {
+        let removed = entries.filter {
+            $0.watchedFolderID == id && !present.contains($0.url.standardizedFileURL)
+        }.map(\.id)
+        if !removed.isEmpty { remove(Set(removed)) }
+        let existing = Set(entries.filter { $0.watchedFolderID == id }.map { $0.url.standardizedFileURL })
+        let room = max(0, 10_000 - entries.count)
+        guard room > 0 else { return }
+        var seen = existing
+        var batch: [QueueEntry] = []
+        for entry in additions where entry.watchedFolderID == id {
+            let url = entry.url.standardizedFileURL
+            guard present.contains(url), seen.insert(url).inserted else { continue }
+            batch.append(entry)
+            if batch.count == room { break }
+        }
+        append(batch)
     }
 
     public mutating func restore(_ items: [QueueEntry], selected: UUID?, lastPosition: TimeInterval) {

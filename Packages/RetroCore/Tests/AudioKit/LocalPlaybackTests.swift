@@ -64,6 +64,96 @@ struct LocalPlaybackTests {
         #expect(playback.state == .stopped)
     }
 
+    @Test
+    func compatibleSegmentsRenderWithAtMostOneFrameAtTheBoundary() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let length: AVAudioFrameCount = 4_800
+        let files = try [Float(0.25), -0.25].enumerated().map { index, value in
+            let url = folder.appendingPathComponent("\(index).wav")
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: length))
+            buffer.frameLength = length
+            let channels = try #require(buffer.floatChannelData)
+            for channel in 0..<Int(format.channelCount) {
+                channels[channel].initialize(repeating: value, count: Int(length))
+            }
+            var settings = format.settings
+            settings[AVLinearPCMIsNonInterleaved] = false
+            let writer = try AVAudioFile(forWriting: url, settings: settings)
+            try writer.write(from: buffer)
+            return url
+        }
+
+        let engine = AVAudioEngine()
+        let playback = LocalPlayback(engine: engine)
+        defer { playback.stop() }
+        try playback.open(files[0])
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+        try engine.start()
+        try playback.play()
+        #expect(playback.enqueueFollowing(files[1]))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+        var samples: [Float] = []
+        for _ in 0..<22 {
+            let status = try engine.renderOffline(512, to: buffer)
+            if status == .success, let channel = buffer.floatChannelData?[0] {
+                samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+            }
+        }
+        let positive = try #require(samples.lastIndex { $0 > 0.1 })
+        let negative = try #require(samples.dropFirst(positive + 1).firstIndex { $0 < -0.1 })
+        #expect(negative - positive <= 2)
+        #expect(samples.filter { $0 > 0.1 }.count == Int(length))
+        #expect(samples.filter { $0 < -0.1 }.count == Int(length))
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RETROAMP_TEST_AUDIO_OUTPUT"] == "1"))
+    func compatibleTrackPromotionKeepsTheEngineRunningAndResetsPosition() async throws {
+        let engine = AVAudioEngine()
+        let playback = LocalPlayback(engine: engine)
+        let player = PlayerController(backend: LocalAudioBackend(playback: playback))
+        defer { player.perform { $0.stop() } }
+        let track = fixture("silence.wav")
+        let tracks = (0..<3).map { _ in QueueEntry(url: track) }
+        player.perform {
+            $0.append(tracks)
+            return $0.open(tracks[0].id, autoplay: true) + $0.setVolume(0)
+        }
+        #expect(playback.hasFollowing)
+        try await waitUntil { player.state.active?.id == tracks[1].id }
+        #expect(engine.isRunning)
+        #expect(playback.hasFollowing)
+        #expect(player.state.phase == .playing)
+        #expect(playback.position < 0.35)
+        try await waitUntil { player.state.active?.id == tracks[2].id }
+        #expect(engine.isRunning)
+        try await waitUntil { player.state.phase == .stopped }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RETROAMP_TEST_AUDIO_OUTPUT"] == "1"))
+    func removingScheduledSuccessorDoesNotPlayIt() async throws {
+        let playback = LocalPlayback()
+        let player = PlayerController(backend: LocalAudioBackend(playback: playback))
+        defer { player.perform { $0.stop() } }
+        let tracks = (0..<3).map { _ in QueueEntry(url: fixture("silence.wav")) }
+        var played = Set<UUID>()
+        player.onChange = {
+            if let id = player.state.active?.id { played.insert(id) }
+        }
+        defer { player.onChange = nil }
+        player.perform {
+            $0.append(tracks)
+            return $0.setVolume(0) + $0.open(tracks[0].id, autoplay: true)
+        }
+        try await waitUntil { playback.position > 0.025 }
+        player.perform { $0.remove([tracks[1].id]); return [] }
+        #expect(playback.hasFollowing)
+        try await waitUntil { player.state.phase == .stopped }
+        #expect(played == [tracks[0].id, tracks[2].id])
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RETROAMP_TEST_AUDIO_OUTPUT"] == "1"))
     func devicePlaybackPauseSeekStopAndCompletion() async throws {
         let playback = LocalPlayback()

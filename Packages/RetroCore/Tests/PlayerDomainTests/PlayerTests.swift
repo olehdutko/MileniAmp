@@ -305,3 +305,57 @@ private final class FakeBackend: PlaybackBackend {
     #expect(player.play() == [.play])
     #expect(player.failure == nil)
 }
+
+@Test func queueSearchMatchesFoldedTitlesAndMetadataAcrossWords() {
+    let track = entry("Été acoustique")
+    #expect(track.matchesSearch("ete"))
+    #expect(track.matchesSearch("  album SINE ", metadata: ["Sine Ensemble", "Live Album"]))
+    #expect(!track.matchesSearch("ensemble other", metadata: ["Sine Ensemble"]))
+    #expect(track.matchesSearch(" "))
+}
+
+@Test func watchedFoldersReconcileOnlyOwnedEntriesAndKeepIDs() {
+    let folder = UUID()
+    let otherFolder = UUID()
+    let manualCopy = entry("existing")
+    var first = entry("existing")
+    first.watchedFolderID = folder
+    var stale = entry("stale")
+    stale.watchedFolderID = folder
+    var elsewhere = entry("second-folder")
+    elsewhere.watchedFolderID = otherFolder
+    var added = entry("new")
+    added.watchedFolderID = folder
+
+    var player = Player()
+    player.append([manualCopy, first, stale, elsewhere])
+    let present: Set = [first.url.standardizedFileURL, added.url.standardizedFileURL]
+    player.updateWatchedFolder(folder, present: present, additions: [added, added])
+    player.updateWatchedFolder(folder, present: present, additions: [added])
+    #expect(player.entries == [manualCopy, first, elsewhere, added])
+    player.updateWatchedFolder(folder, present: [], additions: [])
+    #expect(player.entries == [manualCopy, elsewhere])
+}
+
+@Test func gaplessPredictionAgreesWithEndWithoutConsumingShuffle() throws {
+    var player = Player(shuffleSeed: 42)
+    let tracks = [entry("first"), entry("second"), entry("third")]
+    player.append(tracks)
+    player.setShuffle(true)
+    player.repeatMode = .all
+    _ = player.open(tracks[0].id, autoplay: true)
+    _ = player.receive(.loaded(player.generation, 10))
+    let predicted = try #require(player.nextAutomaticEntry)
+    #expect(player.nextAutomaticEntry?.id == predicted.id)
+    #expect(player.active?.id == tracks[0].id)
+    guard case let .load(next, _)? = player.receive(.ended(player.generation)).first else {
+        Issue.record("Expected scheduled successor")
+        return
+    }
+    #expect(next.id == predicted.id)
+    _ = player.receive(.loaded(player.generation, 10))
+    player.repeatMode = .one
+    #expect(player.nextAutomaticEntry?.id == next.id)
+    _ = player.stop()
+    #expect(player.nextAutomaticEntry == nil)
+}

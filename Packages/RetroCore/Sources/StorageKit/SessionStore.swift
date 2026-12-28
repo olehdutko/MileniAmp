@@ -20,6 +20,10 @@ public struct SavedSession: Codable, Equatable, Sendable {
     public var glassScale: Double?
     public var glassPlaylistSize: CGSize?
     public var remainingTime = false
+    public var folderPlaylists: [FolderPlaylist]?
+    public var outputFallback: OutputEQProfile?
+    public var outputProfiles: [String: OutputEQProfile]?
+    public var miniPlayerPinned: Bool?
     public var windows: [String: Panel] = [:]
 
     public struct Panel: Codable, Equatable, Sendable {
@@ -58,6 +62,8 @@ public struct SavedSession: Codable, Equatable, Sendable {
               glassPlaylistSize.map({ size in
                   [size.width, size.height].allSatisfy { $0.isFinite && $0 > 0 && $0 < 100_000 }
               }) ?? true,
+              folderPlaylists.map({ $0.count <= 32 && Set($0.map(\.id)).count == $0.count }) ?? true,
+              outputProfiles.map({ $0.count <= 128 }) ?? true,
               queue.count <= 10_000,
               Set(queue.map(\.id)).count == queue.count,
               queue.allSatisfy({
@@ -119,5 +125,30 @@ public struct SessionStore: Sendable {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try data.write(to: file, options: .atomic)
+    }
+}
+
+public struct FolderPlaylist: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let name: String
+    public let bookmark: Data
+    public let securityScoped: Bool
+
+    public init(url: URL, securityScoped: Bool) throws {
+        let access = LocalFileAccess(selectedURL: url)
+        id = UUID()
+        name = url.lastPathComponent
+        self.securityScoped = securityScoped
+        bookmark = try access.makeBookmark(readOnlySecurityScope: securityScoped)
+    }
+}
+
+public struct OutputEQProfile: Codable, Equatable, Sendable {
+    public let settings: EqualizerSettings
+    public let enabled: Bool
+
+    public init(settings: EqualizerSettings, enabled: Bool) {
+        self.settings = settings
+        self.enabled = enabled
     }
 }

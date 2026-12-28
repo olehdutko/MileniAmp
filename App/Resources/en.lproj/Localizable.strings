@@ -147,3 +147,16 @@
 "themes.nativeAuxiliary" = "Playlist and equalizer use the MileniAmp appearance.";
 "themes.nativePlaylist" = "Playlist uses the MileniAmp appearance.";
 "themes.nativeEqualizer" = "Equalizer uses the MileniAmp appearance.";
+
+"mini.title" = "Mini Player";
+"mini.pin" = "Keep on top";
+"queueSearch.title" = "Find in Queue…";
+"queueSearch.placeholder" = "Title, artist, or album";
+"queueSearch.count" = "%ld tracks";
+"folders.title" = "Folder Playlists";
+"folders.add" = "Add Watched Folder…";
+"folders.refresh" = "Refresh Folders";
+"folders.open" = "Open Playlist";
+"folders.remove" = "Stop Watching";
+"folders.unavailable" = "%@ (unavailable)";
+"folders.error" = "Could not add the watched folder.";

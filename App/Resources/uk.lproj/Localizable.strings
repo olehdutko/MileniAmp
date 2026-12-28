@@ -147,3 +147,16 @@
 "themes.nativeAuxiliary" = "Плейлист і еквалайзер використовують вигляд MileniAmp.";
 "themes.nativePlaylist" = "Плейлист використовує вигляд MileniAmp.";
 "themes.nativeEqualizer" = "Еквалайзер використовує вигляд MileniAmp.";
+
+"mini.title" = "Мініплеєр";
+"mini.pin" = "Тримати поверх вікон";
+"queueSearch.title" = "Знайти в черзі…";
+"queueSearch.placeholder" = "Назва, виконавець або альбом";
+"queueSearch.count" = "Треків: %ld";
+"folders.title" = "Автоплейлисти з папок";
+"folders.add" = "Відстежувати папку…";
+"folders.refresh" = "Оновити папки";
+"folders.open" = "Відкрити плейлист";
+"folders.remove" = "Припинити відстеження";
+"folders.unavailable" = "%@ (недоступна)";
+"folders.error" = "Не вдалося додати папку.";

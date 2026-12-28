@@ -5,6 +5,11 @@ public protocol PlaybackBackend: AnyObject {
     var position: TimeInterval { get }
     var onEvent: ((Player.Event) -> Void)? { get set }
     func apply(_ effect: Player.Effect, generation: UInt64) -> Player.Event?
+    func prepareFollowing(_ entry: QueueEntry?)
+}
+
+public extension PlaybackBackend {
+    func prepareFollowing(_ entry: QueueEntry?) {}
 }
 
 @MainActor
@@ -42,6 +47,7 @@ public final class PlayerController {
             }
             effects = followUp
         }
+        backend.prepareFollowing(state.nextAutomaticEntry)
         onChange?()
     }
 }

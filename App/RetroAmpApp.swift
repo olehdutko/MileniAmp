@@ -26,7 +26,7 @@ extension ThemeColor {
 
 @main
 @MainActor
-final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let backend = LocalAudioBackend()
     private let panels = PanelWindows()
     private var palette = ThemePalette.glass
@@ -60,6 +60,15 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var modernPlayer: ModernSkinView?
     private var playlist: PlaylistWindow?
     private var equalizer: EqualizerWindow?
+    private var miniPlayer: MiniPlayer?
+    private lazy var queueBrowser = QueueBrowser(player: player)
+    private lazy var folderPlaylists = FolderPlaylists(player: player)
+    private var folderMenu: NSMenu?
+    private var folderTimer: Timer?
+    private let outputMonitor = OutputDeviceMonitor()
+    private var outputUID: String?
+    private var outputProfiles: [String: OutputEQProfile] = [:]
+    private var defaultOutputProfile = OutputEQProfile(settings: .flat, enabled: false)
     private var timer: Timer?
     private var zoomMenuItems: [NSMenuItem] = []
     private var pendingURLs: [URL] = []
@@ -103,6 +112,15 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         observedSession = baseline
         isReadyToSave = true
         media = SystemMediaControls(player: player)
+        folderPlaylists.onStatusChange = { [weak self] in
+            self?.rebuildFolderMenu()
+            self?.observeSessionChanges()
+        }
+        folderPlaylists.refresh()
+        folderTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.folderPlaylists.refresh() }
+        }
+        outputMonitor.start { [weak self] uid in self?.updateOutputProfile(uid) }
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: NSWorkspace.shared, queue: .main
         ) { [weak self] _ in
@@ -111,6 +129,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         player.onChange = { [weak self] in
             self?.refresh()
             self?.playlist?.refresh()
+            self?.queueBrowser.refresh()
             self?.equalizer?.refresh()
             self?.media?.update()
         }
@@ -157,6 +176,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
         timer = nil
+        folderTimer?.invalidate()
+        folderTimer = nil
+        folderPlaylists.stop()
+        outputMonitor.stop()
         if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
         sleepObserver = nil
         isReadyToSave = false
@@ -198,7 +221,13 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         palette = palette(forTheme: themeID) ?? .glass
         visualizerMode = VisualizationMode(rawValue: saved.visualizer) ?? .spectrum
         showsRemainingTime = saved.remainingTime
-        backend.setEqualizer(saved.equalizer, enabled: saved.equalizerEnabled)
+        folderPlaylists.restore(saved.folderPlaylists ?? [])
+        outputProfiles = saved.outputProfiles ?? [:]
+        outputUID = outputMonitor.currentUID
+        defaultOutputProfile = saved.outputFallback ??
+            OutputEQProfile(settings: saved.equalizer, enabled: saved.equalizerEnabled)
+        let profile = outputUID.flatMap { outputProfiles[$0] } ?? defaultOutputProfile
+        backend.setEqualizer(profile.settings, enabled: profile.enabled)
         panels.setZoom(CGFloat(saved.zoom))
         panels.restoreGlassScale(saved.glassScale)
         panels.glassPlaylistSize = saved.glassPlaylistSize
@@ -227,8 +256,15 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         session.balance = state.balance
         session.repeatMode = state.repeatMode
         session.shuffle = state.shuffleEnabled
-        session.equalizer = backend.eqSettings
-        session.equalizerEnabled = backend.isEQEnabled
+        let profile = currentOutputProfile
+        session.equalizer = profile.settings
+        session.equalizerEnabled = profile.enabled
+        var profiles = outputProfiles
+        if let uid = outputUID, profiles[uid] != nil || profiles.count < 128 { profiles[uid] = profile }
+        session.outputProfiles = profiles.isEmpty ? nil : profiles
+        session.outputFallback = outputUID == nil ? profile : defaultOutputProfile
+        session.folderPlaylists = folderPlaylists.sources.isEmpty ? nil : folderPlaylists.sources
+        session.miniPlayerPinned = miniPlayer?.isPinned ?? loadedSession.miniPlayerPinned
         session.theme = themeID
         session.visualizer = visualizerMode.rawValue
         session.zoom = Int(panels.zoom)
@@ -275,6 +311,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         tile.display()
     }
 
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(togglePlayback) || !(NSApp.keyWindow?.firstResponder is NSTextView)
+    }
+
     private func makeMenus() {
         let menu = NSMenu()
         let appItem = NSMenuItem()
@@ -290,6 +330,12 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let openAndPlay = menuItem("openAndPlay", action: #selector(chooseAndPlay), key: "o")
         openAndPlay.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(openAndPlay)
+        let folderItem = NSMenuItem(title: localized("folders.title"), action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: folderItem.title)
+        folderMenu = submenu
+        rebuildFolderMenu()
+        folderItem.submenu = submenu
+        fileMenu.addItem(folderItem)
         fileItem.submenu = fileMenu
         menu.addItem(fileItem)
 
@@ -311,6 +357,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let viewMenu = NSMenu(title: localized("view"))
         viewMenu.addItem(menuItem("playlist", action: #selector(togglePlaylist), key: "l"))
         viewMenu.addItem(menuItem("equalizer", action: #selector(toggleEqualizer), key: "e"))
+        viewMenu.addItem(menuItem("queueSearch.title", action: #selector(findInQueue), key: "f"))
+        let mini = menuItem("mini.title", action: #selector(toggleMiniPlayer), key: "m")
+        mini.keyEquivalentModifierMask = [.command, .shift]
+        viewMenu.addItem(mini)
         let zoomMenu = NSMenu(title: localized("windowZoom"))
         for value in 1...4 {
             let item = NSMenuItem(title: "\(value)×", action: #selector(changeZoom(_:)), keyEquivalent: "")
@@ -561,6 +611,97 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             $0.repeatMode = mode
             return []
         }
+    }
+
+    @objc private func findInQueue() { queueBrowser.open() }
+
+    @objc private func toggleMiniPlayer() {
+        if let miniPlayer, miniPlayer.window?.isVisible == true {
+            miniPlayer.window?.orderOut(nil)
+            return
+        }
+        let controller = miniPlayer ?? MiniPlayer(player: player, pinned: loadedSession.miniPlayerPinned == true)
+        miniPlayer = controller
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.refresh()
+    }
+
+    private var currentOutputProfile: OutputEQProfile {
+        OutputEQProfile(settings: backend.eqSettings, enabled: backend.isEQEnabled)
+    }
+
+    private func updateOutputProfile(_ uid: String?) {
+        guard outputUID != uid else { return }
+        if let previous = outputUID {
+            if outputProfiles[previous] != nil || outputProfiles.count < 128 {
+                outputProfiles[previous] = currentOutputProfile
+            }
+        } else {
+            defaultOutputProfile = currentOutputProfile
+        }
+        outputUID = uid
+        let next = uid.flatMap { outputProfiles[$0] } ?? defaultOutputProfile
+        backend.setEqualizer(next.settings, enabled: next.enabled)
+        equalizer?.outputProfileDidChange()
+        observeSessionChanges()
+    }
+
+    private func rebuildFolderMenu() {
+        guard let folderMenu else { return }
+        folderMenu.removeAllItems()
+        folderMenu.addItem(menuItem("folders.add", action: #selector(addFolderPlaylist), key: ""))
+        let sources = folderPlaylists.sources
+        guard !sources.isEmpty else { return }
+        folderMenu.addItem(menuItem("folders.refresh", action: #selector(refreshFolderPlaylists), key: ""))
+        folderMenu.addItem(.separator())
+        for source in sources {
+            let title = folderPlaylists.unavailable.contains(source.id)
+                ? String(format: localized("folders.unavailable"), source.name) : source.name
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: title)
+            for (key, action) in [("folders.open", #selector(openFolderPlaylist(_:))),
+                                  ("folders.remove", #selector(removeFolderPlaylist(_:)))] {
+                let choice = menuItem(key, action: action, key: "")
+                choice.representedObject = source.id
+                submenu.addItem(choice)
+            }
+            item.submenu = submenu
+            folderMenu.addItem(item)
+        }
+    }
+
+    @objc private func addFolderPlaylist() {
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.allowsMultipleSelection = false
+        picker.prompt = localized("folders.add")
+        picker.begin { [weak self] result in
+            guard let self, result == .OK, let url = picker.url else { return }
+            do {
+                let scoped = Bundle.main.object(forInfoDictionaryKey: "RetroAmpBookmarkMode") as? String == "scoped"
+                try self.folderPlaylists.add(url, securityScoped: scoped)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = localized("folders.error")
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+    }
+
+    @objc private func refreshFolderPlaylists() { folderPlaylists.refresh() }
+
+    @objc private func openFolderPlaylist(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let source = folderPlaylists.sources.first(where: { $0.id == id }) else { return }
+        queueBrowser.open(folderID: id, name: source.name)
+    }
+
+    @objc private func removeFolderPlaylist(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        folderPlaylists.remove(id)
     }
 
     @objc private func togglePlaylist() {
@@ -1176,6 +1317,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         shuffle.setAccessibilityValue(state.shuffleEnabled ? 1 : 0)
         repeatMode.selectItem(at: Player.RepeatMode.allCases.firstIndex(of: state.repeatMode) ?? 0)
+        if miniPlayer?.window?.isVisible == true { miniPlayer?.refresh() }
     }
 
     private func time(_ seconds: TimeInterval) -> String {

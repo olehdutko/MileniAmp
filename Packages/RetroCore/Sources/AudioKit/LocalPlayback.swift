@@ -37,7 +37,7 @@ public final class LocalPlayback {
         guard let renderTime = node.lastRenderTime,
               let playerTime = node.playerTime(forNodeTime: renderTime),
               playerTime.sampleRate > 0 else { return storedPosition }
-        let elapsed = max(0, Double(playerTime.sampleTime) / playerTime.sampleRate)
+        let elapsed = max(0, Double(playerTime.sampleTime - sampleOrigin) / playerTime.sampleRate)
         return max(storedPosition, min(duration, anchor + elapsed))
     }
 
@@ -62,6 +62,16 @@ public final class LocalPlayback {
     private var file: AVAudioFile?
     private var frameLength: AVAudioFramePosition = 0
     private var anchor: TimeInterval = 0
+    private var sampleOrigin: AVAudioFramePosition = 0
+    private var segmentEnd: AVAudioFramePosition = 0
+    private struct Following {
+        let file: AVAudioFile
+        let url: URL
+        let startsAt: AVAudioFramePosition
+    }
+    private var following: Following?
+    private var reachedBoundary = false
+    var hasFollowing: Bool { following != nil }
     private var storedPosition: TimeInterval = 0
     private var generation: UInt64 = 0
     private var scheduled = false
@@ -96,15 +106,20 @@ public final class LocalPlayback {
 
         cancelSegment()
         engine.stop()
-        file = candidate
-        fileInfo = FileInfo(sampleRate: format.sampleRate, channelCount: format.channelCount,
-                            bitRate: Self.readBitRate(url: url))
-        frameLength = length
-        duration = Double(length) / format.sampleRate
-        self.url = url
+        describe(candidate, url: url)
         reconnect(format)
         storedPosition = 0
         state = .ready
+    }
+
+    private func describe(_ file: AVAudioFile, url: URL) {
+        self.file = file
+        self.url = url
+        frameLength = file.length
+        let format = file.processingFormat
+        duration = Double(frameLength) / format.sampleRate
+        fileInfo = FileInfo(sampleRate: format.sampleRate, channelCount: format.channelCount,
+                            bitRate: Self.readBitRate(url: url))
     }
 
     private static func readBitRate(url: URL) -> UInt32? {
@@ -261,6 +276,9 @@ public final class LocalPlayback {
         generation &+= 1
         pcm?.setCapture(false)
         scheduled = false
+        following = nil
+        reachedBoundary = false
+        sampleOrigin = 0
         node.stop()
     }
 
@@ -269,20 +287,72 @@ public final class LocalPlayback {
         let startFrame = min(Int64(seconds * rate), frameLength - 1)
         anchor = Double(startFrame) / rate
         storedPosition = anchor
-        let ticket = generation
+        sampleOrigin = 0
+        segmentEnd = frameLength - startFrame
         scheduled = true
-        node.scheduleSegment(
-            file, startingFrame: startFrame, frameCount: UInt32(frameLength - startFrame),
-            at: nil, completionCallbackType: .dataPlayedBack
-        ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.generation == ticket,
-                      (self.state == .playing || self.state == .paused), self.engine.isRunning else { return }
-                self.cancelSegment()
-                self.engine.stop()
-                self.storedPosition = self.duration
-                self.state = .finished
-                self.onEnd?()
+        schedule(file, from: startFrame, count: segmentEnd, origin: sampleOrigin)
+    }
+
+    private func schedule(_ file: AVAudioFile, from startFrame: AVAudioFramePosition,
+                          count: AVAudioFramePosition, origin: AVAudioFramePosition) {
+        let ticket = generation
+        node.scheduleSegment(file, startingFrame: startFrame, frameCount: UInt32(count),
+                             at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.finishSegment(ticket: ticket, origin: origin)
+            }
+        }
+    }
+
+    private func finishSegment(ticket: UInt64, origin: AVAudioFramePosition) {
+        guard generation == ticket, sampleOrigin == origin,
+              state == .playing || state == .paused, engine.isRunning else { return }
+        let notified = following != nil && state == .playing
+        if notified {
+            reachedBoundary = true
+            onEnd?()
+            if !reachedBoundary || ticket != generation { return }
+        }
+        cancelSegment()
+        engine.stop()
+        storedPosition = duration
+        state = .finished
+        if !notified { onEnd?() }
+    }
+
+    func enqueueFollowing(_ url: URL) -> Bool {
+        guard state == .playing, scheduled, following == nil, let file,
+              let candidate = try? AVAudioFile(forReading: url),
+              candidate.length > 0, candidate.length <= Int64(UInt32.max),
+              candidate.processingFormat.isEqual(file.processingFormat) else { return false }
+        following = Following(file: candidate, url: url, startsAt: segmentEnd)
+        schedule(candidate, from: 0, count: candidate.length, origin: segmentEnd)
+        return true
+    }
+
+    func adoptFollowing() -> Bool {
+        guard reachedBoundary, let following else { return false }
+        self.following = nil
+        reachedBoundary = false
+        describe(following.file, url: following.url)
+        sampleOrigin = following.startsAt
+        segmentEnd = sampleOrigin + frameLength
+        storedPosition = 0
+        anchor = 0
+        return true
+    }
+
+    func discardFollowing() {
+        guard following != nil else { return }
+        let at = position
+        let wasPlaying = state == .playing
+        if wasPlaying { pause() }
+        try? seek(to: at)
+        if wasPlaying {
+            do { try play() }
+            catch {
+                state = .outputInterrupted
+                onOutputInterrupted?(storedPosition)
             }
         }
     }
