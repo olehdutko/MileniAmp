@@ -23,7 +23,6 @@ public struct SavedSession: Codable, Equatable, Sendable {
     public var folderPlaylists: [FolderPlaylist]?
     public var outputFallback: OutputEQProfile?
     public var outputProfiles: [String: OutputEQProfile]?
-    public var miniPlayerPinned: Bool?
     public var windows: [String: Panel] = [:]
 
     public struct Panel: Codable, Equatable, Sendable {

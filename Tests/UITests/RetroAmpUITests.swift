@@ -76,6 +76,8 @@ final class RetroAmpUITests: XCTestCase {
 
         app.typeKey("m", modifierFlags: [.command, .shift])
         XCTAssertTrue(mini.waitForExistence(timeout: 5))
+        XCTAssertEqual(mini.frame.width, 248, accuracy: 1)
+        XCTAssertEqual(mini.frame.height, 82, accuracy: 1)
         XCTAssertFalse(full.isHittable)
         XCTAssertFalse(equalizer.isHittable)
         XCTAssertFalse(playlist.exists)

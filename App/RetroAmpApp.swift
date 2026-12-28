@@ -280,7 +280,6 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         session.outputProfiles = profiles.isEmpty ? nil : profiles
         session.outputFallback = outputUID == nil ? profile : defaultOutputProfile
         session.folderPlaylists = folderPlaylists.sources.isEmpty ? nil : folderPlaylists.sources
-        session.miniPlayerPinned = miniPlayer?.isPinned ?? loadedSession.miniPlayerPinned
         session.theme = themeID
         session.visualizer = visualizerMode.rawValue
         session.zoom = Int(panels.zoom)
@@ -641,7 +640,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         guard activePlayerWindow?.attachedSheet == nil else { return }
         if miniPlayer == nil {
-            let controller = MiniPlayer(player: player, pinned: loadedSession.miniPlayerPinned == true)
+            let controller = MiniPlayer(player: player)
             controller.window?.delegate = self
             controller.onShowFullPlayer = { [weak self] in self?.showFullPlayer() }
             if let mini = controller.window, let window, let screen = window.screen ?? NSScreen.main {

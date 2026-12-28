@@ -26,7 +26,6 @@ import Testing
     snapshot.queue[0].watchedFolderID = folder.id
     snapshot.outputProfiles = ["fixture-output": .init(settings: snapshot.equalizer, enabled: true)]
     snapshot.outputFallback = .init(settings: snapshot.equalizer, enabled: false)
-    snapshot.miniPlayerPinned = true
 
     snapshot.windows["player"] = .init(frame: CGRect(x: 20, y: 80, width: 750, height: 300), visible: true, scale: 1.375, manuallySized: true)
     try store.save(snapshot)

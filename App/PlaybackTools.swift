@@ -11,14 +11,11 @@ final class MiniPlayer: NSWindowController {
     private let play = NSButton()
     private let previous = NSButton()
     private let next = NSButton()
-    private let pin = NSButton()
     var onShowFullPlayer: (() -> Void)?
 
-    var isPinned: Bool { window?.level == .floating }
-
-    init(player: PlayerController, pinned: Bool) {
+    init(player: PlayerController) {
         self.player = player
-        let panel = RetroAmpPanelWindow(contentRect: CGRect(x: 0, y: 0, width: 344, height: 154),
+        let panel = RetroAmpPanelWindow(contentRect: CGRect(x: 0, y: 0, width: 248, height: 82),
                                        styleMask: .borderless, backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = localized("mini.title")
@@ -28,15 +25,16 @@ final class MiniPlayer: NSWindowController {
         panel.isOpaque = false
         panel.isMovableByWindowBackground = true
         panel.hasShadow = true
-        panel.level = pinned ? .floating : .normal
+        panel.level = .floating
         panel.center()
         let content = NSView(frame: CGRect(origin: .zero, size: panel.frame.size))
         panel.contentView = content
         let shell = GlassPanelShell(frame: content.bounds)
+        shell.setBoundsSize(CGSize(width: 344, height: 154))
         shell.autoresizingMask = [.width, .height]
         content.addSubview(shell)
 
-        track.font = NSFont(name: "Menlo-Bold", size: 16) ?? .monospacedSystemFont(ofSize: 16, weight: .semibold)
+        track.font = NSFont(name: "Menlo-Bold", size: 13) ?? .monospacedSystemFont(ofSize: 13, weight: .semibold)
         track.textColor = ThemePalette.glass.foreground.appKit
         track.lineBreakMode = .byTruncatingTail
         track.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -44,29 +42,23 @@ final class MiniPlayer: NSWindowController {
         configure(previous, symbol: "backward.end.fill", label: "previous", id: "mini.previous", action: #selector(goBack))
         configure(play, symbol: "play.fill", label: "play", id: "mini.playPause", action: #selector(togglePlayback))
         configure(next, symbol: "forward.end.fill", label: "next", id: "mini.next", action: #selector(goNext))
-        configure(pin, symbol: "pin", label: "mini.pin", id: "mini.pin", action: #selector(togglePin))
-        pin.setAccessibilityRole(.checkBox)
         let expand = NSButton()
         configure(expand, symbol: "arrow.up.left.and.arrow.down.right", label: "mini.fullPlayer",
                   id: "mini.fullPlayer", action: #selector(showFullPlayer))
-        let titleRow = NSStackView(views: [track, NSView(), expand])
-        titleRow.alignment = .centerY
-        titleRow.spacing = 8
-        let controls = NSStackView(views: [previous, play, next, NSView(), pin])
-        controls.spacing = 8
+        let controls = NSStackView(views: [previous, play, next, NSView(), expand])
+        controls.spacing = 4
         controls.alignment = .centerY
-        let layout = NSStackView(views: [titleRow, controls])
+        let layout = NSStackView(views: [track, controls])
         layout.orientation = .vertical
         layout.alignment = .leading
-        layout.spacing = 10
+        layout.spacing = 4
         layout.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(layout)
-        if #available(macOS 26, *) { _ = GlassControlPlate(behind: controls, in: layout) }
         NSLayoutConstraint.activate([
-            layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 26),
-            layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -30),
+            layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 17),
+            layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
             layout.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            titleRow.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            track.widthAnchor.constraint(lessThanOrEqualTo: layout.widthAnchor),
             controls.widthAnchor.constraint(equalTo: layout.widthAnchor)
         ])
         refresh()
@@ -77,7 +69,9 @@ final class MiniPlayer: NSWindowController {
     private func configure(_ button: NSButton, symbol: String, label: String, id: String, action: Selector) {
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         button.imagePosition = .imageOnly
-        button.bezelStyle = .rounded
+        button.isBordered = false
+        button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
         button.contentTintColor = ThemePalette.glass.foreground.appKit
         button.toolTip = localized(label)
         button.setAccessibilityLabel(localized(label))
@@ -96,15 +90,8 @@ final class MiniPlayer: NSWindowController {
         play.isEnabled = !state.entries.isEmpty || state.active != nil
         previous.isEnabled = play.isEnabled
         next.isEnabled = play.isEnabled
-        pin.image = NSImage(systemSymbolName: isPinned ? "pin.fill" : "pin", accessibilityDescription: nil)
-        pin.contentTintColor = (isPinned ? ThemePalette.glass.accent : ThemePalette.glass.foreground).appKit
-        pin.setAccessibilityValue(isPinned ? 1 : 0)
     }
 
-    @objc private func togglePin() {
-        window?.level = isPinned ? .normal : .floating
-        refresh()
-    }
     @objc private func showFullPlayer() { onShowFullPlayer?() }
     @objc private func goBack() { player.perform { $0.previous() } }
     @objc private func goNext() { player.perform { $0.next() } }
