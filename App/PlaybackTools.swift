@@ -45,7 +45,8 @@ final class MiniPlayer: NSWindowController {
         let expand = NSButton()
         configure(expand, symbol: "arrow.up.left.and.arrow.down.right", label: "mini.fullPlayer",
                   id: "mini.fullPlayer", action: #selector(showFullPlayer))
-        let controls = NSStackView(views: [previous, play, next, NSView(), expand])
+        expand.translatesAutoresizingMaskIntoConstraints = false
+        let controls = NSStackView(views: [previous, play, next])
         controls.spacing = 4
         controls.alignment = .centerY
         let layout = NSStackView(views: [track, controls])
@@ -54,12 +55,14 @@ final class MiniPlayer: NSWindowController {
         layout.spacing = 4
         layout.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(layout)
+        content.addSubview(expand)
         NSLayoutConstraint.activate([
             layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 17),
             layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
             layout.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            track.widthAnchor.constraint(lessThanOrEqualTo: layout.widthAnchor),
-            controls.widthAnchor.constraint(equalTo: layout.widthAnchor)
+            expand.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -13),
+            expand.topAnchor.constraint(equalTo: content.topAnchor, constant: 5),
+            track.trailingAnchor.constraint(lessThanOrEqualTo: expand.leadingAnchor, constant: -8)
         ])
         refresh()
     }

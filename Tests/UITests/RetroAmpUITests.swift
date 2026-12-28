@@ -81,7 +81,13 @@ final class RetroAmpUITests: XCTestCase {
         XCTAssertFalse(full.isHittable)
         XCTAssertFalse(equalizer.isHittable)
         XCTAssertFalse(playlist.exists)
-        mini.buttons["mini.fullPlayer"].click()
+        let expand = mini.buttons["mini.fullPlayer"]
+        let play = mini.buttons["mini.playPause"]
+        XCTAssertTrue(expand.isHittable)
+        XCTAssertLessThan(expand.frame.midY, play.frame.midY)
+        XCTAssertTrue((0...21).contains(mini.frame.maxX - expand.frame.maxX))
+        XCTAssertTrue((0...12).contains(expand.frame.minY - mini.frame.minY))
+        expand.click()
 
         XCTAssertTrue(mini.waitForNonExistence(timeout: 5))
         XCTAssertTrue(full.waitForExistence(timeout: 5))
