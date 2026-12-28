@@ -150,7 +150,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if window == nil {
             pendingURLs.append(contentsOf: urls)
         } else {
-            panels.reopenPlayer()
+            reopenActivePlayer()
             openDocuments(urls)
         }
     }
@@ -163,11 +163,27 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        panels.reopenPlayer()
+        reopenActivePlayer()
         return true
     }
 
+    private func reopenActivePlayer() {
+        if panels.isInMiniPlayerMode {
+            miniPlayer?.window?.makeKeyAndOrderFront(nil)
+        } else {
+            panels.reopenPlayer()
+        }
+    }
+
+    private var activePlayerWindow: NSWindow? {
+        panels.isInMiniPlayerMode ? miniPlayer?.window : window
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === miniPlayer?.window {
+            showFullPlayer()
+            return false
+        }
         guard sender === window else { return true }
         NSApp.terminate(nil)
         return false
@@ -312,7 +328,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem.action != #selector(togglePlayback) || !(NSApp.keyWindow?.firstResponder is NSTextView)
+        if menuItem.action == #selector(toggleMiniPlayer) {
+            menuItem.state = panels.isInMiniPlayerMode ? .on : .off
+        }
+        return menuItem.action != #selector(togglePlayback) || !(NSApp.keyWindow?.firstResponder is NSTextView)
     }
 
     private func makeMenus() {
@@ -558,7 +577,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func chooseAndPlay() { chooseFiles(autoplay: true) }
 
     private func chooseFiles(autoplay: Bool) {
-        guard let window else { return }
+        guard let window = activePlayerWindow else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio]
         panel.allowsMultipleSelection = true
@@ -616,15 +635,31 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func findInQueue() { queueBrowser.open() }
 
     @objc private func toggleMiniPlayer() {
-        if let miniPlayer, miniPlayer.window?.isVisible == true {
-            miniPlayer.window?.orderOut(nil)
+        if panels.isInMiniPlayerMode {
+            showFullPlayer()
             return
         }
-        let controller = miniPlayer ?? MiniPlayer(player: player, pinned: loadedSession.miniPlayerPinned == true)
-        miniPlayer = controller
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
-        controller.refresh()
+        guard activePlayerWindow?.attachedSheet == nil else { return }
+        if miniPlayer == nil {
+            let controller = MiniPlayer(player: player, pinned: loadedSession.miniPlayerPinned == true)
+            controller.window?.delegate = self
+            controller.onShowFullPlayer = { [weak self] in self?.showFullPlayer() }
+            if let mini = controller.window, let window, let screen = window.screen ?? NSScreen.main {
+                let frame = CGRect(x: window.frame.minX, y: window.frame.maxY - mini.frame.height,
+                                   width: mini.frame.width, height: mini.frame.height)
+                mini.setFrameOrigin(WindowDocking.fit(frame, within: screen.visibleFrame).origin)
+            }
+            miniPlayer = controller
+        }
+        panels.hideForMiniPlayer()
+        miniPlayer?.window?.makeKeyAndOrderFront(nil)
+        miniPlayer?.refresh()
+    }
+
+    private func showFullPlayer() {
+        guard panels.isInMiniPlayerMode, miniPlayer?.window?.attachedSheet == nil else { return }
+        miniPlayer?.window?.orderOut(nil)
+        panels.restoreFromMiniPlayer()
     }
 
     private var currentOutputProfile: OutputEQProfile {
@@ -705,6 +740,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func togglePlaylist() {
+        if panels.isInMiniPlayerMode {
+            showFullPlayer()
+            if panels.isInMiniPlayerMode || playlist?.window?.isVisible == true { return }
+        }
         if window?.isMiniaturized == true { panels.reopenPlayer() }
         if playlist?.window?.isVisible == true {
             playlist?.window?.orderOut(nil)
@@ -731,6 +770,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func toggleEqualizer() {
+        if panels.isInMiniPlayerMode {
+            showFullPlayer()
+            if panels.isInMiniPlayerMode || equalizer?.window?.isVisible == true { return }
+        }
         if window?.isMiniaturized == true { panels.reopenPlayer() }
         defer { refreshModernEqualizerDrawer() }
         if equalizer?.window?.isVisible == true {
@@ -874,7 +917,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func importTheme() {
-        guard let window else { return }
+        guard let window = activePlayerWindow else { return }
         chooseThemeFiles(for: window, activate: true)
     }
 

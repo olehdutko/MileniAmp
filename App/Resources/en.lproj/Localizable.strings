@@ -150,6 +150,7 @@
 
 "mini.title" = "Mini Player";
 "mini.pin" = "Keep on top";
+"mini.fullPlayer" = "Show Full Player";
 "queueSearch.title" = "Find in Queue…";
 "queueSearch.placeholder" = "Title, artist, or album";
 "queueSearch.count" = "%ld tracks";

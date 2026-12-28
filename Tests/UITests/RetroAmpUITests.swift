@@ -60,6 +60,33 @@ final class RetroAmpUITests: XCTestCase {
         }
     }
 
+    func testMiniPlayerHidesTheFullPlayerAndRestoresOpenPanels() throws {
+        let directory = try makeSessionDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let app = launch(directory: directory, language: "en")
+        defer { app.terminate() }
+        let full = app.windows["MileniAmp"]
+        let equalizer = app.windows["Equalizer"]
+        let playlist = app.windows["Playlist"]
+        let mini = app.windows["Mini Player"]
+        XCTAssertTrue(full.waitForExistence(timeout: 5))
+        full.buttons["player.equalizer"].click()
+        XCTAssertTrue(equalizer.waitForExistence(timeout: 5))
+        XCTAssertFalse(playlist.exists)
+
+        app.typeKey("m", modifierFlags: [.command, .shift])
+        XCTAssertTrue(mini.waitForExistence(timeout: 5))
+        XCTAssertFalse(full.isHittable)
+        XCTAssertFalse(equalizer.isHittable)
+        XCTAssertFalse(playlist.exists)
+        mini.buttons["mini.fullPlayer"].click()
+
+        XCTAssertTrue(mini.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(full.waitForExistence(timeout: 5))
+        XCTAssertTrue(equalizer.waitForExistence(timeout: 5))
+        XCTAssertFalse(playlist.exists)
+    }
+
     func testClosingPlayerQuitsAndRestoresVisiblePanelsOnRelaunch() throws {
         let directory = try makeSessionDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

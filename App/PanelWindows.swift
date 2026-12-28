@@ -113,6 +113,8 @@ final class PanelWindows: NSObject {
     private var manualPanels: Set<Panel> = []
     private let stackOrder: [Panel] = [.equalizer, .playlist]
     private var panelsBeforeMinimize: Set<Panel>?
+    private var panelsBeforeMiniPlayer: Set<Panel>?
+    var isInMiniPlayerMode: Bool { panelsBeforeMiniPlayer != nil }
     private var drag: Drag?
     private var settleTimer: Timer?
     private var isAdjusting = false
@@ -166,22 +168,47 @@ final class PanelWindows: NSObject {
     }
 
     func isOpen(_ panel: WindowDocking.Panel) -> Bool {
-        if let panelsBeforeMinimize { return panel == .player || panelsBeforeMinimize.contains(panel) }
+        if let hidden = panelsBeforeMiniPlayer ?? panelsBeforeMinimize {
+            return panel == .player || hidden.contains(panel)
+        }
         return windows[panel]?.isVisible == true
     }
 
     func reopenPlayer() {
-        guard let player = windows[.player] else { return }
+        guard !isInMiniPlayerMode, let player = windows[.player] else { return }
         if player.isMiniaturized { player.deminiaturize(nil) }
         player.makeKeyAndOrderFront(nil)
     }
 
-    @objc private func playerWillMinimize(_ notification: Notification) {
-        guard panelsBeforeMinimize == nil else { return }
-        let visiblePanels = stackOrder.filter { windows[$0]?.isVisible == true }
-        panelsBeforeMinimize = Set(visiblePanels)
+    func hideForMiniPlayer() {
+        guard !isInMiniPlayerMode else { return }
+        let open = panelsBeforeMinimize ?? Set(stackOrder.filter { windows[$0]?.isVisible == true })
+        panelsBeforeMiniPlayer = open
+        panelsBeforeMinimize = nil
+        hideSecondaryPanels(open)
+        windows[.player]?.orderOut(nil)
         updateResizeGrips()
-        for panel in visiblePanels {
+    }
+
+    func restoreFromMiniPlayer() {
+        guard let open = panelsBeforeMiniPlayer else { return }
+        panelsBeforeMiniPlayer = nil
+        reopenPlayer()
+        for panel in stackOrder where open.contains(panel) { windows[panel]?.orderFront(nil) }
+        layoutDefaultPanels()
+        windows[.player]?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func playerWillMinimize(_ notification: Notification) {
+        guard !isInMiniPlayerMode, panelsBeforeMinimize == nil else { return }
+        let open = Set(stackOrder.filter { windows[$0]?.isVisible == true })
+        panelsBeforeMinimize = open
+        updateResizeGrips()
+        hideSecondaryPanels(open)
+    }
+
+    private func hideSecondaryPanels(_ panels: Set<Panel>) {
+        for panel in stackOrder where panels.contains(panel) {
             guard let window = windows[panel] else { continue }
             window.parent?.removeChildWindow(window)
             window.orderOut(nil)
@@ -189,6 +216,10 @@ final class PanelWindows: NSObject {
     }
 
     @objc private func playerDidRestore(_ notification: Notification) {
+        if isInMiniPlayerMode {
+            windows[.player]?.orderOut(nil)
+            return
+        }
         guard let restore = panelsBeforeMinimize else { return }
         panelsBeforeMinimize = nil
         for panel in stackOrder where restore.contains(panel) {
@@ -283,7 +314,7 @@ final class PanelWindows: NSObject {
 
     func layoutDefaultPanels(excluding closing: WindowDocking.Panel? = nil) {
         defer { updateResizeGrips(excluding: closing) }
-        guard panelsBeforeMinimize == nil,
+        guard panelsBeforeMinimize == nil, !isInMiniPlayerMode,
               let player = windows[.player], let screen = player.screen ?? NSScreen.main else { return }
         layoutEqualizerDrawer(excluding: closing)
         let automatic = stackOrder.filter { !manualPanels.contains($0) && !($0 == .equalizer && equalizerDrawerOrigin != nil) }
@@ -395,7 +426,7 @@ final class PanelWindows: NSObject {
     }
 
     private func visibleGlassPanels(excluding closing: Panel? = nil) -> [Panel] {
-        guard panelsBeforeMinimize == nil else { return [] }
+        guard panelsBeforeMinimize == nil, !isInMiniPlayerMode else { return [] }
         return ([.player] + stackOrder).filter {
             $0 != closing && windows[$0]?.isVisible == true && zoomViews[$0]?.glass == true
         }
@@ -410,6 +441,7 @@ final class PanelWindows: NSObject {
         guard let window = notification.object as? NSWindow,
               let panel = stackOrder.first(where: { windows[$0] === window }) else { return }
         panelsBeforeMinimize?.remove(panel)
+        panelsBeforeMiniPlayer?.remove(panel)
         layoutDefaultPanels(excluding: panel)
     }
 
@@ -951,7 +983,7 @@ final class GlassControlPlate: NSView {
 }
 
 @MainActor
-private final class GlassPanelShell: NSView {
+final class GlassPanelShell: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
