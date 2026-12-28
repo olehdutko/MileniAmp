@@ -29,6 +29,20 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private var entries: [QueueEntry] = []
     private var groups: [Int] = []
     private var activeID: UUID?
+    private var playbackIndicator: PlaybackIndicator = .stopped
+
+    private enum PlaybackIndicator: String {
+        case playing, paused, stopped
+
+        var symbol: String {
+            switch self {
+            case .playing: "play.fill"
+            case .paused: "pause.fill"
+            case .stopped: "stop.fill"
+            }
+        }
+    }
+
     private var hoveredTrack: UUID?
     private var hoverTask: Task<Void, Never>?
     private var metadataPopover: NSPopover?
@@ -342,12 +356,24 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     func refresh() {
         let state = player.state
-        if entries != state.entries || activeID != state.active?.id {
+        let currentID = state.active?.id
+        let changedTrack = activeID != currentID
+        let indicator: PlaybackIndicator = switch state.phase {
+        case .playing: .playing
+        case .paused: .paused
+        case .loading, .seeking: changedTrack ? .stopped : playbackIndicator
+        case .idle, .ready, .stopped, .failed: .stopped
+        }
+        let changedIndicator = playbackIndicator != indicator
+        playbackIndicator = indicator
+        if entries != state.entries || changedTrack {
             let selection = selectedIDs
             if entries.map(\.id) != state.entries.map(\.id) { stopHover() }
             entries = state.entries
-            activeID = state.active?.id
+            activeID = currentID
             reloadRows(keeping: selection)
+        } else if changedIndicator, let row = entries.firstIndex(where: { $0.id == currentID }) {
+            table.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
         }
         let duration = state.durationSummary
         let total = Int(duration.known.rounded(.down))
@@ -510,7 +536,6 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         func append(_ value: String, ink: NSColor) {
             line.append(NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: ink]))
         }
-        if active { append("▶  ", ink: currentInk) }
         var accessible: [String] = []
         if let artist = tags.artist {
             append(artist, ink: artistInk)
@@ -524,6 +549,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         }
         append(title, ink: titleInk)
         accessible.append(active ? String(format: localized("playlist.current"), title) : title)
+        if active { accessible.append(localized(playbackIndicator.rawValue)) }
         let label = NSTextField(labelWithAttributedString: line)
         label.setAccessibilityIdentifier("playlist.track")
         label.setAccessibilityLabel(accessible.joined(separator: ", "))
@@ -538,12 +564,35 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let scrollbarGutter = modernView != nil && scroll.scrollerStyle == .overlay
             ? NSScroller.scrollerWidth(for: scroll.verticalScroller?.controlSize ?? .regular, scrollerStyle: .overlay)
             : 0
+        let leading = if active {
+            addPlaybackIndicator(to: cell, pointSize: font.pointSize, color: currentInk)
+        } else {
+            cell.leadingAnchor
+        }
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            label.leadingAnchor.constraint(equalTo: leading, constant: 4),
             label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4 - scrollbarGutter),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
         return cell
+    }
+
+    private func addPlaybackIndicator(to cell: NSView, pointSize: CGFloat, color: NSColor) -> NSLayoutXAxisAnchor {
+        let indicator = NSImageView()
+        indicator.image = NSImage(systemSymbolName: playbackIndicator.symbol, accessibilityDescription: nil)
+        indicator.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: pointSize * 0.8, weight: .semibold)
+        indicator.imageScaling = .scaleProportionallyDown
+        indicator.contentTintColor = color
+        indicator.setAccessibilityElement(false)
+        indicator.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(indicator)
+        NSLayoutConstraint.activate([
+            indicator.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            indicator.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            indicator.widthAnchor.constraint(equalToConstant: ceil(pointSize)),
+            indicator.heightAnchor.constraint(equalTo: indicator.widthAnchor)
+        ])
+        return indicator.trailingAnchor
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
