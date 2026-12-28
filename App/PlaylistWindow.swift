@@ -29,6 +29,9 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private var entries: [QueueEntry] = []
     private var groups: [Int] = []
     private var activeID: UUID?
+    private var hoveredTrack: UUID?
+    private var hoverTask: Task<Void, Never>?
+    private var metadataPopover: NSPopover?
     private var palette = ThemePalette.graphite
     private var glassAppearance = false
     private static let glassRowHeight: CGFloat = 23
@@ -51,6 +54,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         super.init(window: window)
         window.title = localized("playlist")
         window.appearance = NSAppearance(named: .darkAqua)
+        window.acceptsMouseMovedEvents = true
         window.minSize = NSSize(width: 510, height: 220)
         window.isReleasedWhenClosed = false
         configureWindow(window)
@@ -74,6 +78,8 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         table.doubleAction = #selector(playClicked)
         table.onDelete = { [weak self] in self?.removeSelection() }
         table.onPlay = { [weak self] in self?.play(row: self?.table.selectedRow ?? -1) }
+        table.onHover = { [weak self] row, point in self?.hover(row: row, at: point) }
+        table.onStopHover = { [weak self] in self?.stopHover() }
         table.registerForDraggedTypes([rowType, .fileURL])
         table.setDraggingSourceOperationMask(.move, forLocal: true)
 
@@ -338,6 +344,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let state = player.state
         if entries != state.entries || activeID != state.active?.id {
             let selection = selectedIDs
+            if entries.map(\.id) != state.entries.map(\.id) { stopHover() }
             entries = state.entries
             activeID = state.active?.id
             reloadRows(keeping: selection)
@@ -366,6 +373,98 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         table.reloadData()
         table.selectRowIndexes(IndexSet(entries.indices.filter { selection.contains(entries[$0].id) }),
                                byExtendingSelection: false)
+    }
+
+    private func hover(row: Int?, at point: CGPoint) {
+        guard let row, entries.indices.contains(row) else {
+            hoveredTrack = nil
+            hoverTask?.cancel()
+            guard metadataPopover?.isShown == true else { return }
+            hoverTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(230))
+                guard !Task.isCancelled, let self else { return }
+                let frame = self.metadataPopover?.contentViewController?.view.window?.frame
+                if frame?.contains(NSEvent.mouseLocation) != true { self.stopHover() }
+            }
+            return
+        }
+        let id = entries[row].id
+        guard hoveredTrack != id else { return }
+        stopHover()
+        hoveredTrack = id
+        hoverTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, let self, self.hoveredTrack == id, self.window?.isVisible == true,
+                  self.entries.indices.contains(row), self.entries[row].id == id else { return }
+            self.showMetadata(for: self.entries[row], at: point, row: row)
+        }
+    }
+
+    private func stopHover() {
+        hoverTask?.cancel()
+        hoverTask = nil
+        hoveredTrack = nil
+        metadataPopover?.close()
+        metadataPopover = nil
+    }
+
+    private func showMetadata(for entry: QueueEntry, at point: CGPoint, row: Int) {
+        let tags = metadata[entry.url]
+        let title = tags.title ?? entry.title ?? entry.url.deletingPathExtension().lastPathComponent
+        var values = tags.details
+        values["title"] = title
+        values["artist"] = tags.artist
+        values["album"] = tags.album
+        if let duration = entry.duration {
+            values["duration"] = Duration.seconds(duration).formatted(.units(allowed: [.minutes, .seconds], width: .abbreviated))
+            values.removeValue(forKey: "approximate duration in seconds")
+        }
+        let leading = ["artist", "album", "title"]
+        let keys = leading + values.keys.filter { !leading.contains($0) }.sorted()
+        let text = NSMutableAttributedString()
+        for key in keys {
+            guard let value = values[key] else { continue }
+            if text.length > 0 { text.append(NSAttributedString(string: "\n")) }
+            let lookup = "playlist.metadata." + key.replacingOccurrences(of: " ", with: ".")
+            let translation = localized(lookup)
+            let label = translation == lookup ? key.capitalized : translation
+            text.append(NSAttributedString(string: label + "  ", attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor
+            ]))
+            text.append(NSAttributedString(string: value, attributes: [
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor
+            ]))
+        }
+        let width: CGFloat = 344
+        let measured = text.boundingRect(with: CGSize(width: width - 34, height: CGFloat.greatestFiniteMagnitude),
+                                        options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+        let height = ceil(measured) + 22
+        let size = CGSize(width: width, height: min(300, max(42, height)))
+        let editor = NSTextView(frame: CGRect(x: 0, y: 0, width: width, height: max(size.height, height)))
+        editor.setAccessibilityIdentifier("playlist.metadataTooltip")
+        editor.isEditable = false
+        editor.isSelectable = false
+        editor.drawsBackground = false
+        editor.textContainerInset = CGSize(width: 11, height: 10)
+        editor.textContainer?.widthTracksTextView = true
+        editor.autoresizingMask = [.width]
+        editor.textStorage?.setAttributedString(text)
+        let scroll = MetadataTooltipScrollView(frame: CGRect(origin: .zero, size: size))
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = height > size.height
+        scroll.documentView = editor
+        scroll.onExit = { [weak self] in self?.stopHover() }
+        let controller = NSViewController()
+        controller.view = scroll
+        let popover = NSPopover()
+        popover.behavior = .semitransient
+        popover.animates = false
+        popover.contentViewController = controller
+        popover.contentSize = size
+        metadataPopover = popover
+        let rowFrame = table.rect(ofRow: row)
+        let target = CGRect(x: point.x - 6, y: rowFrame.minY, width: 12, height: rowFrame.height)
+        popover.show(relativeTo: target, of: table, preferredEdge: .maxY)
     }
 
     private var selectedIDs: Set<UUID> {
@@ -411,49 +510,45 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let albumTone = lightInk ? NSColor(srgbRed: 0.83, green: 0.70, blue: 0.97, alpha: 1)
             : NSColor(srgbRed: 0.42, green: 0.23, blue: 0.50, alpha: 1)
 
-        func field(_ value: String, color: NSColor, id: String, accessibility: String) -> NSTextField {
-            let label = NSTextField(labelWithString: value)
-            label.font = font
-            label.textColor = color
-            label.setAccessibilityIdentifier(id)
-            label.setAccessibilityLabel(accessibility)
-            label.lineBreakMode = .byTruncatingTail
-            label.maximumNumberOfLines = 1
-            label.allowsExpansionToolTips = false
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            label.translatesAutoresizingMaskIntoConstraints = false
-            return label
+        let artistInk = baseInk.blended(withFraction: 0.78, of: artistTone) ?? artistTone
+        let albumInk = baseInk.blended(withFraction: 0.78, of: albumTone) ?? albumTone
+        let titleInk = entry.isUnavailable ? NSColor.secondaryLabelColor : (active ? currentInk : baseInk)
+        let line = NSMutableAttributedString()
+        func append(_ value: String, ink: NSColor) {
+            line.append(NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: ink]))
         }
-
-        let artist = field(tags.artist ?? "—", color: baseInk.blended(withFraction: 0.78, of: artistTone) ?? artistTone,
-                           id: "playlist.artist", accessibility: String(format: localized("playlist.artistValue"),
-                                                                        tags.artist ?? localized("playlist.noMetadata")))
-        let album = field(tags.album ?? "—", color: baseInk.blended(withFraction: 0.78, of: albumTone) ?? albumTone,
-                          id: "playlist.album", accessibility: String(format: localized("playlist.albumValue"),
-                                                                       tags.album ?? localized("playlist.noMetadata")))
-        let titleColor = entry.isUnavailable ? NSColor.secondaryLabelColor : (active ? currentInk : baseInk)
-        let titleField = field(active ? "▶  " + title : title, color: titleColor, id: "playlist.track",
-                               accessibility: active ? String(format: localized("playlist.current"), title) : title)
-
+        if active { append("▶  ", ink: currentInk) }
+        var accessible: [String] = []
+        if let artist = tags.artist {
+            append(artist, ink: artistInk)
+            append(" — ", ink: baseInk.withAlphaComponent(0.64))
+            accessible.append(String(format: localized("playlist.artistValue"), artist))
+        }
+        if let album = tags.album {
+            append(album, ink: albumInk)
+            append(" — ", ink: baseInk.withAlphaComponent(0.64))
+            accessible.append(String(format: localized("playlist.albumValue"), album))
+        }
+        append(title, ink: titleInk)
+        accessible.append(active ? String(format: localized("playlist.current"), title) : title)
+        let label = NSTextField(labelWithAttributedString: line)
+        label.setAccessibilityIdentifier("playlist.track")
+        label.setAccessibilityLabel(accessible.joined(separator: ", "))
+        label.lineBreakMode = .byTruncatingMiddle
+        label.maximumNumberOfLines = 1
+        label.allowsExpansionToolTips = false
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
         let cell = NSView()
         cell.clipsToBounds = true
-        if modernView == nil {
-            cell.toolTip = [tags.artist, tags.album, title].compactMap { $0 }.joined(separator: " — ")
-        }
-        for label in [artist, album, titleField] {
-            cell.addSubview(label)
-            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
-        }
+        cell.addSubview(label)
         let scrollbarGutter = modernView != nil && scroll.scrollerStyle == .overlay
             ? NSScroller.scrollerWidth(for: scroll.verticalScroller?.controlSize ?? .regular, scrollerStyle: .overlay)
             : 0
         NSLayoutConstraint.activate([
-            artist.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-            artist.widthAnchor.constraint(equalTo: cell.widthAnchor, multiplier: 0.27),
-            album.leadingAnchor.constraint(equalTo: artist.trailingAnchor, constant: 8),
-            album.widthAnchor.constraint(equalTo: cell.widthAnchor, multiplier: 0.30),
-            titleField.leadingAnchor.constraint(equalTo: album.trailingAnchor, constant: 8),
-            titleField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4 - scrollbarGutter)
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4 - scrollbarGutter),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
         return cell
     }
@@ -754,6 +849,38 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 private final class PlaylistTable: NSTableView {
     var onDelete: (() -> Void)?
     var onPlay: (() -> Void)?
+    var onHover: ((Int?, CGPoint) -> Void)?
+    var onStopHover: (() -> Void)?
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard hoverTrackingArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { updateHover(event) }
+    override func mouseMoved(with event: NSEvent) { updateHover(event) }
+    override func mouseExited(with event: NSEvent) { onHover?(nil, .zero) }
+
+    override func scrollWheel(with event: NSEvent) {
+        onStopHover?()
+        super.scrollWheel(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onStopHover?()
+        super.mouseDown(with: event)
+    }
+
+    private func updateHover(_ event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let index = row(at: point)
+        onHover?(index < 0 || !visibleRect.contains(point) ? nil : index, point)
+    }
 
     override func keyDown(with event: NSEvent) {
         switch event.charactersIgnoringModifiers {
@@ -764,6 +891,22 @@ private final class PlaylistTable: NSTableView {
     }
 }
 
+
+private final class MetadataTooltipScrollView: NSScrollView {
+    var onExit: (() -> Void)?
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard hoverTrackingArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseExited(with event: NSEvent) { onExit?() }
+}
 
 private final class PlaylistGroupRow: NSTableRowView {
     private let tint: NSColor

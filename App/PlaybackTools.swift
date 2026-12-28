@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import AudioToolbox
 import PlayerDomain
 import StorageKit
 import ThemeKit
@@ -123,6 +124,7 @@ struct TrackMetadata: Sendable {
     var artist: String?
     var album: String?
     var title: String?
+    var details: [String: String] = [:]
 
     var searchFields: [String] { [artist, album, title].compactMap { $0 } }
 }
@@ -198,13 +200,18 @@ final class TrackMetadataIndex {
         let asset = AVURLAsset(url: access.url)
         let items = (try? await asset.load(.commonMetadata)) ?? []
         var tags = await fill(TrackMetadata(), from: items)
-        if tags.searchFields.count < 3,
-           let formats = try? await asset.load(.availableMetadataFormats) {
-            for format in formats where tags.searchFields.count < 3 {
+        if let formats = try? await asset.load(.availableMetadataFormats) {
+            for format in formats {
                 guard let additional = try? await asset.loadMetadata(for: format) else { continue }
                 tags = await fill(tags, from: additional)
             }
         }
+        for (key, value) in fileDetails(access.url) {
+            tags.details[key] = tags.details[key] ?? value
+        }
+        tags.artist = tags.artist ?? tags.details["artist"]
+        tags.album = tags.album ?? tags.details["album"]
+        tags.title = tags.title ?? tags.details["title"]
         withExtendedLifetime(access) {}
         return tags
     }
@@ -212,21 +219,69 @@ final class TrackMetadataIndex {
     private nonisolated static func fill(_ existing: TrackMetadata, from items: [AVMetadataItem]) async -> TrackMetadata {
         var tags = existing
         for item in items {
-            switch item.commonKey {
-            case .commonKeyArtist where tags.artist == nil: tags.artist = await text(item)
-            case .commonKeyAlbumName where tags.album == nil: tags.album = await text(item)
-            case .commonKeyTitle where tags.title == nil: tags.title = await text(item)
-            default: break
-            }
+            guard let key = detailKey(for: item), key != "artwork", tags.details[key] == nil,
+                  let value = await text(item) else { continue }
+            tags.details[key] = value
         }
         return tags
     }
 
-    private nonisolated static func text(_ item: AVMetadataItem) async -> String? {
-        let value = (try? await item.load(.stringValue))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value, !value.isEmpty else { return nil }
-        return String(value.prefix(512)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    private nonisolated static func detailKey(for item: AVMetadataItem) -> String? {
+        if let key = item.commonKey { return normalizedKey(key.rawValue) }
+        guard let raw = item.key as? String, !raw.isEmpty else { return nil }
+        return normalizedKey(raw)
     }
+
+    private nonisolated static func normalizedKey(_ raw: String) -> String {
+        let key = raw.replacingOccurrences(of: "_", with: " ").lowercased()
+        switch key {
+        case "albumname", "talb", "©alb": return "album"
+        case "tpe1", "©art": return "artist"
+        case "tit2", "©nam": return "title"
+        case "albumartist", "tpe2", "aart": return "album artist"
+        case "tracknumber", "trck", "trkn": return "track number"
+        case "discnumber", "tpos", "disk": return "disc number"
+        case "tcon", "©gen": return "genre"
+        case "tcom", "©wrt": return "composer"
+        case "comm", "©cmt", "comment": return "comments"
+        case "tdrc", "tyer", "©day", "creationdate": return "date"
+        case "apic", "covr": return "artwork"
+        default: return key
+        }
+    }
+
+    private nonisolated static func fileDetails(_ url: URL) -> [String: String] {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &file) == noErr, let file else { return [:] }
+        defer { AudioFileClose(file) }
+        var info: Unmanaged<CFDictionary>?
+        var size = UInt32(MemoryLayout.size(ofValue: info))
+        guard AudioFileGetProperty(file, kAudioFilePropertyInfoDictionary, &size, &info) == noErr,
+              let pairs = info?.takeRetainedValue() as? [String: Any] else { return [:] }
+        var details: [String: String] = [:]
+        for (raw, value) in pairs {
+            let key = normalizedKey(raw)
+            if let string = value as? String, let clean = cleanText(string) {
+                details[key] = clean
+            } else if let number = value as? NSNumber {
+                details[key] = number.stringValue
+            }
+        }
+        return details
+    }
+
+    private nonisolated static func text(_ item: AVMetadataItem) async -> String? {
+        if let value = try? await item.load(.stringValue), let clean = cleanText(value) { return clean }
+        if let number = try? await item.load(.numberValue) { return number.stringValue }
+        if let date = try? await item.load(.dateValue) { return date.formatted(date: .abbreviated, time: .omitted) }
+        return nil
+    }
+
+    private nonisolated static func cleanText(_ value: String) -> String? {
+        let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : String(cleaned.prefix(4096))
+    }
+
 }
 
 @MainActor
