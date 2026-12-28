@@ -19,6 +19,8 @@ import Testing
     snapshot.theme = "plum"
     snapshot.shuffle = true
     snapshot.zoom = 3
+    snapshot.glassScale = 0.625
+    snapshot.glassPlaylistSize = CGSize(width: 812, height: 392)
     snapshot.windows["player"] = .init(frame: CGRect(x: 20, y: 80, width: 750, height: 300), visible: true, scale: 1.375, manuallySized: true)
     try store.save(snapshot)
 

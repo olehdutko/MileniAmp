@@ -1,5 +1,7 @@
 # MileniAmp project instructions
 
+Start every new improvement on a new branch. Keep main for reviewed merges and releases.
+
 Work in the order defined by Docs/SDD.md (Spec-Driven Development).
 Before a change, read the relevant requirements, task and acceptance criteria.
 Use Swift 6, AppKit, AVFAudio and Accelerate; prefer small, native solutions.

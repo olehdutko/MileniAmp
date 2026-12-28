@@ -29,8 +29,8 @@ extension ThemeColor {
 final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let backend = LocalAudioBackend()
     private let panels = PanelWindows()
-    private var palette = ThemePalette.graphite
-    private var themeID = "graphite"
+    private var palette = ThemePalette.glass
+    private var themeID = "glass"
     private var autosave: SessionAutosave?
     private var loadedSession = SavedSession()
     private var observedSession: SavedSession?
@@ -54,6 +54,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var nativePlayerSize = NSSize.zero
     private var classicPlayer: ClassicPlayerView?
     private var playerSkinID: String?
+    private var playerButtons: [(button: NSButton, symbol: String)] = []
+    private lazy var playSymbol = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+    private lazy var pauseSymbol = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: nil)
     private var modernPlayer: ModernSkinView?
     private var playlist: PlaylistWindow?
     private var equalizer: EqualizerWindow?
@@ -93,6 +96,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if loadedSession.windows["playlist"]?.visible == true { togglePlaylist() }
         if loadedSession.windows["equalizer"]?.visible == true { toggleEqualizer() }
         window?.makeKeyAndOrderFront(nil)
+        panels.layoutDefaultPanels()
+        updateZoomMenu()
         var baseline = snapshot()
         baseline.position = 0
         observedSession = baseline
@@ -126,7 +131,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if window == nil {
             pendingURLs.append(contentsOf: urls)
         } else {
-            window?.makeKeyAndOrderFront(nil)
+            panels.reopenPlayer()
             openDocuments(urls)
         }
     }
@@ -139,7 +144,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        window?.makeKeyAndOrderFront(nil)
+        panels.reopenPlayer()
         return true
     }
 
@@ -189,12 +194,14 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             sessionWarning = "session.readError"
         }
         let saved = loadedSession
-        themeID = palette(forTheme: saved.theme) == nil ? "graphite" : saved.theme
-        palette = palette(forTheme: themeID) ?? .graphite
+        themeID = palette(forTheme: saved.theme) == nil ? "glass" : saved.theme
+        palette = palette(forTheme: themeID) ?? .glass
         visualizerMode = VisualizationMode(rawValue: saved.visualizer) ?? .spectrum
         showsRemainingTime = saved.remainingTime
         backend.setEqualizer(saved.equalizer, enabled: saved.equalizerEnabled)
         panels.setZoom(CGFloat(saved.zoom))
+        panels.restoreGlassScale(saved.glassScale)
+        panels.glassPlaylistSize = saved.glassPlaylistSize
         for panel in WindowDocking.Panel.allCases {
             panels.restoreScale(saved.windows[panel.rawValue]?.scale, for: panel)
         }
@@ -225,6 +232,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         session.theme = themeID
         session.visualizer = visualizerMode.rawValue
         session.zoom = Int(panels.zoom)
+        session.glassScale = panels.preferredGlassScale
+        session.glassPlaylistSize = panels.glassPlaylistSize
         session.remainingTime = showsRemainingTime
         session.windows = loadedSession.windows
         let currentWindows: [(WindowDocking.Panel, NSWindow?)] = [
@@ -234,7 +243,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let key = panel.rawValue
             let scale = panels.preferredScale(for: panel)
             if let window {
-                session.windows[key] = .init(frame: window.frame, visible: window.isVisible,
+                session.windows[key] = .init(frame: window.frame, visible: panels.isOpen(panel),
                                              manuallyPlaced: panels.isManuallyPlaced(panel) ? true : nil, scale: scale,
                                              manuallySized: panel == .playlist && panels.playlistWasResized ? true : nil)
             } else {
@@ -431,6 +440,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let eqButton = NSButton()
         configure(eqButton, "eq.short", action: #selector(toggleEqualizer), id: "player.equalizer")
         controls.addArrangedSubview(eqButton)
+        playerButtons = [(previous, "backward.end.fill"), (play, "play.fill"), (stop, "stop.fill"),
+                         (next, "forward.end.fill"), (openButton, "eject.fill"),
+                         (playlistButton, "music.note.list"), (eqButton, "slider.vertical.3")]
 
         let options = NSStackView(views: [
             NSTextField(labelWithString: localized("volume")), volume,
@@ -549,6 +561,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func togglePlaylist() {
+        if window?.isMiniaturized == true { panels.reopenPlayer() }
         if playlist?.window?.isVisible == true {
             playlist?.window?.orderOut(nil)
             panels.layoutDefaultPanels()
@@ -574,6 +587,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func toggleEqualizer() {
+        if window?.isMiniaturized == true { panels.reopenPlayer() }
         defer { refreshModernEqualizerDrawer() }
         if equalizer?.window?.isVisible == true {
             equalizer?.window?.orderOut(nil)
@@ -621,6 +635,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func palette(forTheme id: String) -> ThemePalette? {
         switch id {
+        case "glass": return .glass
         case "graphite": return .graphite
         case "plum": return .plum
         case "retro": return .retro
@@ -629,7 +644,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var themeChoices: [ThemeChoice] {
-        let presets = ["graphite", "plum", "retro"].compactMap { id -> ThemeChoice? in
+        let presets = ["glass", "graphite", "plum", "retro"].compactMap { id -> ThemeChoice? in
             guard let palette = palette(forTheme: id) else { return nil }
             return ThemeChoice(id: id, title: localized("theme." + id), palette: palette, importedID: nil, formatKey: nil)
         }
@@ -879,7 +894,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self, response == .alertSecondButtonReturn else { return }
             do {
                 try self.themeLibrary?.remove(id)
-                if self.themeID == id.uuidString { self.activateTheme("graphite") }
+                if self.themeID == id.uuidString { self.activateTheme("glass") }
                 else { self.rebuildThemeMenu() }
             } catch {
                 self.themeAlert("theme.cacheError", parent: parent)
@@ -900,6 +915,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard playerSkinID != themeID else { return }
         let imported = themeLibrary?.themes.first { $0.id.uuidString == themeID }
         let oldSize = classicPlayer?.frame.size ?? modernPlayer?.frame.size
+        let wasGlass = playerSkinID == "glass"
+        let glass = themeID == "glass"
         let wasModern = modernPlayer != nil
         classicPlayer?.removeFromSuperview()
         modernPlayer?.removeFromSuperview()
@@ -909,8 +926,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         playerSkinID = themeID
         layout.isHidden = size != nil
         let isModern = modernPlayer != nil
-        if oldSize != size || wasModern != isModern {
-            panels.setGraphicMode(size != nil, for: .player, fixedSize: size ?? nativePlayerSize, modern: isModern)
+        if oldSize != size || wasModern != isModern || wasGlass != glass {
+            panels.setGraphicMode(size != nil || glass, for: .player,
+                                  fixedSize: size ?? (glass ? PanelWindows.glassPanelSize : nativePlayerSize),
+                                  modern: isModern, glass: glass)
         }
         if let modernPlayer {
             modernPlayer.onAction = { [weak self] action, _ in self?.performModernAction(action) }
@@ -985,32 +1004,57 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .playlist: togglePlaylist()
         case .time: toggleTimeMode()
         case .skins: showThemes()
-        case .minimize: window?.miniaturize(nil)
+        case .minimize: window?.performMiniaturize(nil)
         case .close: window?.performClose(nil)
         }
         refresh()
     }
 
     private func applyPalette() {
+        let glass = themeID == "glass"
         panels.setBackground(palette.background.appKit, for: .player)
         panels.setBackground(palette.panel.appKit, for: .equalizer)
         panels.setBackground(palette.panel.appKit, for: .playlist)
         title.textColor = palette.foreground.appKit
         let lcd = palette.displayBackground?.appKit
-        title.font = lcd == nil ? .systemFont(ofSize: 26, weight: .semibold)
-            : .monospacedSystemFont(ofSize: 24, weight: .medium)
-        trackDisplay.edgeInsets = lcd == nil ? NSEdgeInsets()
-            : NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 8)
-        trackDisplay.layer?.backgroundColor = lcd?.cgColor
-        trackDisplay.layer?.cornerRadius = lcd == nil ? 0 : 7
+        title.font = if glass {
+            NSFont(name: "Menlo-Bold", size: 20) ?? .monospacedSystemFont(ofSize: 20, weight: .semibold)
+        } else {
+            lcd == nil ? .systemFont(ofSize: 26, weight: .semibold) : .monospacedSystemFont(ofSize: 24, weight: .medium)
+        }
+        trackDisplay.edgeInsets = if glass {
+            NSEdgeInsets(top: 9, left: 15, bottom: 9, right: 12)
+        } else {
+            lcd == nil ? NSEdgeInsets() : NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 8)
+        }
+        trackDisplay.layer?.backgroundColor = lcd?.withAlphaComponent(glass ? 0.83 : 1).cgColor
+        trackDisplay.layer?.cornerRadius = glass ? 14 : lcd == nil ? 0 : 7
         trackDisplay.layer?.borderWidth = lcd == nil ? 0 : 1
         trackDisplay.layer?.borderColor = palette.accent.appKit.withAlphaComponent(0.28).cgColor
-        play.bezelColor = palette.accent.appKit
+        for (button, symbol) in playerButtons {
+            button.bezelStyle = .rounded
+            button.image = glass ? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) : nil
+            button.imagePosition = glass ? .imageOnly : .noImage
+            let label = button.accessibilityLabel() ?? button.title
+            button.title = glass ? "" : label
+            button.toolTip = glass ? label : nil
+            button.contentTintColor = glass ? palette.foreground.appKit : nil
+        }
+        play.bezelColor = glass ? palette.playing.appKit : palette.accent.appKit
+        play.contentTintColor = glass ? palette.playing.appKit : nil
+        let sliders = [seek, volume, balance]
+        for slider in sliders { slider.trackFillColor = glass ? palette.accent.appKit : nil }
+        elapsed.font = .monospacedDigitSystemFont(ofSize: glass ? 19 : 12, weight: .semibold)
+        elapsed.contentTintColor = glass ? palette.playing.appKit : nil
         playlist?.applyPalette(palette)
         visualizer.colors = palette.visualizer
         let imported = themeLibrary?.themes.first { $0.id.uuidString == themeID }
         if let artwork = playlist?.applySkin(imported) { panels.applyArtwork(artwork, for: .playlist) }
         if let artwork = equalizer?.applySkin(imported) { panels.applyArtwork(artwork, for: .equalizer) }
+        panels.setGlassAppearance(glass, for: .playlist)
+        panels.setGlassAppearance(glass, for: .equalizer, size: EqualizerWindow.nativeSize)
+        playlist?.setGlassAppearance(glass)
+        equalizer?.setGlassAppearance(glass)
         panels.setEqualizerDrawer(equalizer?.modernView == nil ? nil : imported?.modernEqualizer?.drawerOrigin)
         equalizer?.modernView?.onTransportSlider = { [weak self] kind, value in self?.performModernSlider(kind, value) }
     }
@@ -1078,8 +1122,13 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         title.toolTip = state.active?.url.lastPathComponent
         status.stringValue = localized(state.failure?.rawValue ?? sessionWarning ?? state.phase.rawValue)
         status.textColor = state.failure != nil ? .systemRed : (playing ? palette.playing.appKit : palette.accent.appKit)
-        play.title = localized(playing ? "pause" : "play")
-        play.setAccessibilityLabel(play.title)
+        let playLabel = localized(playing ? "pause" : "play")
+        play.title = themeID == "glass" ? "" : playLabel
+        play.setAccessibilityLabel(playLabel)
+        if themeID == "glass" {
+            play.image = playing ? pauseSymbol : playSymbol
+            play.toolTip = playLabel
+        }
         play.isEnabled = !state.entries.isEmpty || state.active != nil
         stop.isEnabled = state.active != nil
         previous.isEnabled = play.isEnabled

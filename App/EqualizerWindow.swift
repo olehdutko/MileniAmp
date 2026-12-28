@@ -14,6 +14,9 @@ final class EqualizerWindow: NSWindowController {
     private let clip = NSTextField(labelWithString: "")
     private let clock = ContinuousClock()
     private var clipUntil: ContinuousClock.Instant?
+    private weak var bandsView: NSStackView?
+    private weak var toolbarView: NSStackView?
+    private var glassControlPlate: NSView?
     private var sliders: [NSSlider] = []
     private var readouts: [NSTextField] = []
     private var presets: EqualizerPresets?
@@ -29,7 +32,7 @@ final class EqualizerWindow: NSWindowController {
     init(backend: LocalAudioBackend) {
         self.backend = backend
         let frame = NSRect(origin: .zero, size: Self.nativeSize)
-        let window = RetroAmpPanelWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable],
+        let window = RetroAmpPanelWindow(contentRect: frame, styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
         super.init(window: window)
         window.title = localized("equalizer")
@@ -67,6 +70,7 @@ final class EqualizerWindow: NSWindowController {
         let toolbar = NSStackView(views: [enabled, NSView(), presetPicker, save, remove])
         toolbar.alignment = .centerY
         toolbar.spacing = 8
+        toolbarView = toolbar
 
         let columns = [column(label: localized("eq.preamp"), id: "eq.preamp")] +
             EqualizerSettings.frequencies.enumerated().map { index, frequency in
@@ -79,6 +83,7 @@ final class EqualizerWindow: NSWindowController {
         let bands = NSStackView(views: columns)
         bands.distribution = .fillEqually
         bands.spacing = 3
+        bandsView = bands
 
         peak.levelIndicatorStyle = .continuousCapacity
         peak.minValue = 0
@@ -142,6 +147,23 @@ final class EqualizerWindow: NSWindowController {
         stack.spacing = 6
         stack.widthAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
         return stack
+    }
+
+    func setGlassAppearance(_ glass: Bool) {
+        let accent = NSColor(srgbRed: 0.47, green: 0.80, blue: 1, alpha: 1)
+        for slider in sliders { slider.trackFillColor = glass ? accent : nil }
+        for readout in readouts { readout.textColor = glass ? accent : .labelColor }
+        if #available(macOS 26, *), glass, glassControlPlate == nil, let toolbarView, let layout {
+            glassControlPlate = GlassControlPlate(behind: toolbarView, in: layout)
+        }
+        glassControlPlate?.isHidden = !glass
+        for button in [save, remove] {
+            button.bezelStyle = glass ? .rounded : .automatic
+            button.font = .systemFont(ofSize: 13, weight: glass ? .semibold : .regular)
+        }
+        bandsView?.wantsLayer = true
+        bandsView?.layer?.backgroundColor = glass ? NSColor(srgbRed: 0.025, green: 0.08, blue: 0.15, alpha: 0.7).cgColor : nil
+        bandsView?.layer?.cornerRadius = glass ? 13 : 0
     }
 
     func applySkin(_ theme: ThemeManifest?) -> PanelArtwork? {

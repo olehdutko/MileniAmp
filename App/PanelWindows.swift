@@ -1,6 +1,15 @@
 import AppKit
 import PlayerDomain
 
+private enum ResizeDirection {
+    case diagonal, horizontal, vertical
+}
+
+@MainActor
+private func resizeLocation(_ event: NSEvent, in window: NSWindow) -> CGPoint {
+    event.cgEvent?.unflippedLocation ?? window.convertPoint(toScreen: event.locationInWindow)
+}
+
 @MainActor
 final class RetroAmpPanelWindow: NSWindow {
     override var canBecomeKey: Bool { true }
@@ -8,10 +17,16 @@ final class RetroAmpPanelWindow: NSWindow {
 
     func resizeUsing(_ event: NSEvent) {
         let zoomView = contentView as? PanelZoomView
-        zoomView?.onResize?(event, convertPoint(toScreen: event.locationInWindow))
+        zoomView?.onResize?(event, resizeLocation(event, in: self))
+    }
+
+    override func miniaturize(_ sender: Any?) {
+        guard styleMask.contains(.miniaturizable) else { return }
+        super.miniaturize(sender)
     }
 
     override func performMiniaturize(_ sender: Any?) {
+        guard styleMask.contains(.miniaturizable) else { return }
         if styleMask.contains(.titled) {
             super.performMiniaturize(sender)
         } else {
@@ -34,6 +49,9 @@ enum PanelArtwork: Equatable {
 
 @MainActor
 final class PanelWindows: NSObject {
+    static let glassPanelSize = CGSize(width: 660, height: 289)
+    private static let glassPlaylistMinimum = CGSize(width: 510, height: 170)
+
     private typealias Panel = WindowDocking.Panel
 
     private struct Drag {
@@ -52,6 +70,24 @@ final class PanelWindows: NSObject {
         let freely: Bool
     }
 
+    private struct GlassResize {
+        let source: Panel
+        let logicalSize: CGSize
+        let mouse: CGPoint
+        let anchor: CGRect
+        let screen: CGRect
+        let scale: CGFloat
+        let detachedFrames: [Panel: CGRect]
+    }
+
+    private struct GlassPlaylistResize {
+        let direction: ResizeDirection
+        let mouse: CGPoint
+        let frame: CGRect
+        let screen: CGRect
+        let scale: CGFloat
+    }
+
     private var docking = WindowDocking()
     private var equalizerDrawerOrigin: CGPoint?
     private var windows: [Panel: NSWindow] = [:]
@@ -62,15 +98,28 @@ final class PanelWindows: NSObject {
     private(set) var zoom: CGFloat = 1
     private var panelScales: [Panel: CGFloat] = [:]
     var onScaleChange: (() -> Void)?
-    var hasCustomScale: Bool { !panelScales.isEmpty }
+    var hasCustomScale: Bool {
+        zoomViews[.player]?.glass == true ? glassScale != nil : !panelScales.isEmpty
+    }
+    var preferredGlassScale: Double? { glassScale.map(Double.init) }
+    private var glassScale: CGFloat?
+    private var defaultGlassScale: CGFloat { zoom * PanelScaling.glassDefault }
+    private var glassResize: GlassResize?
+    private var glassPlaylistResize: GlassPlaylistResize?
+    var glassPlaylistSize: CGSize?
     private(set) var playlistWasResized = false
     private var resize: Resize?
     private var positions: [Panel: CGRect] = [:]
     private var manualPanels: Set<Panel> = []
     private let stackOrder: [Panel] = [.equalizer, .playlist]
+    private var panelsBeforeMinimize: Set<Panel>?
     private var drag: Drag?
     private var settleTimer: Timer?
     private var isAdjusting = false
+
+    private var isResizingPanel: Bool {
+        resize != nil || glassResize != nil || glassPlaylistResize != nil
+    }
 
     override init() {
         super.init()
@@ -89,8 +138,13 @@ final class PanelWindows: NSObject {
                 : content.frame.size
             minimumContent[panel] = minimum
             if panel == .playlist { nativePlaylistMinimum = minimum }
-            let view = PanelZoomView(content: content)
+            let view = PanelZoomView(content: content, allowsMinimize: panel == .player)
             view.onResize = { [weak self] event, point in self?.resizePanel(panel, event: event, at: point) }
+            if panel == .playlist {
+                view.onPlaylistEdgeResize = { [weak self] direction, event, point in
+                    self?.resizeGlassPlaylist(direction, event: event, at: point)
+                }
+            }
             window.contentView = view
             zoomViews[panel] = view
             applyZoom(to: panel)
@@ -100,10 +154,47 @@ final class PanelWindows: NSObject {
                                                name: NSWindow.didMoveNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(windowResized(_:)),
                                                name: NSWindow.didResizeNotification, object: window)
-        if panel != .player {
+        if panel == .player {
+            NotificationCenter.default.addObserver(self, selector: #selector(playerWillMinimize(_:)),
+                                                   name: NSWindow.willMiniaturizeNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(playerDidRestore(_:)),
+                                                   name: NSWindow.didDeminiaturizeNotification, object: window)
+        } else {
             NotificationCenter.default.addObserver(self, selector: #selector(secondaryWindowClosing(_:)),
                                                    name: NSWindow.willCloseNotification, object: window)
         }
+    }
+
+    func isOpen(_ panel: WindowDocking.Panel) -> Bool {
+        if let panelsBeforeMinimize { return panel == .player || panelsBeforeMinimize.contains(panel) }
+        return windows[panel]?.isVisible == true
+    }
+
+    func reopenPlayer() {
+        guard let player = windows[.player] else { return }
+        if player.isMiniaturized { player.deminiaturize(nil) }
+        player.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func playerWillMinimize(_ notification: Notification) {
+        guard panelsBeforeMinimize == nil else { return }
+        let visiblePanels = stackOrder.filter { windows[$0]?.isVisible == true }
+        panelsBeforeMinimize = Set(visiblePanels)
+        updateResizeGrips()
+        for panel in visiblePanels {
+            guard let window = windows[panel] else { continue }
+            window.parent?.removeChildWindow(window)
+            window.orderOut(nil)
+        }
+    }
+
+    @objc private func playerDidRestore(_ notification: Notification) {
+        guard let restore = panelsBeforeMinimize else { return }
+        panelsBeforeMinimize = nil
+        for panel in stackOrder where restore.contains(panel) {
+            windows[panel]?.orderFront(nil)
+        }
+        layoutDefaultPanels()
     }
 
     func isManuallyPlaced(_ panel: WindowDocking.Panel) -> Bool {
@@ -112,6 +203,11 @@ final class PanelWindows: NSObject {
 
     func preferredScale(for panel: WindowDocking.Panel) -> Double? {
         panelScales[panel].map(Double.init)
+    }
+
+    func restoreGlassScale(_ scale: Double?) {
+        guard let scale, PanelScaling.isValid(CGFloat(scale), minimum: PanelScaling.glassMinimum), scale <= 4 else { return }
+        glassScale = CGFloat(scale)
     }
 
     func restoreScale(_ scale: Double?, for panel: WindowDocking.Panel) {
@@ -132,7 +228,7 @@ final class PanelWindows: NSObject {
         let available = screen.visibleFrame
         applyZoom(to: panel, on: available)
         var frame = CGRect(origin: saved.origin, size: window.frame.size)
-        if window.styleMask.contains(.resizable) {
+        if window.styleMask.contains(.resizable), zoomViews[panel]?.glass != true || manuallySized {
             frame.size.width = min(available.width, max(window.minSize.width, saved.width))
             frame.size.height = min(available.height, max(window.minSize.height, saved.height))
         }
@@ -186,18 +282,21 @@ final class PanelWindows: NSObject {
     }
 
     func layoutDefaultPanels(excluding closing: WindowDocking.Panel? = nil) {
-        guard let player = windows[.player], let screen = player.screen ?? NSScreen.main else { return }
+        defer { updateResizeGrips(excluding: closing) }
+        guard panelsBeforeMinimize == nil,
+              let player = windows[.player], let screen = player.screen ?? NSScreen.main else { return }
         layoutEqualizerDrawer(excluding: closing)
         let automatic = stackOrder.filter { !manualPanels.contains($0) && !($0 == .equalizer && equalizerDrawerOrigin != nil) }
         for panel in automatic { docking.detach(panel) }
 
         let visible = screen.visibleFrame
         let stack = automatic.filter { $0 != closing && windows[$0]?.isVisible == true }
+        if layoutGlassPanels(below: player.frame, within: visible, excluding: closing) { return }
         guard !stack.isEmpty else { return }
         var sizes = stack.compactMap { windows[$0]?.frame.size }
 
         if !playlistWasResized, stack.last == .playlist, let playlist = windows[.playlist],
-           playlist.styleMask.contains(.resizable) {
+           zoomViews[.playlist]?.glass != true, playlist.styleMask.contains(.resizable) {
             let availableHeight = visible.height - player.frame.height - sizes.dropLast().reduce(0) { $0 + $1.height }
             sizes[sizes.count - 1].height = min(playlist.frame.height, max(playlist.minSize.height, availableHeight))
         }
@@ -237,14 +336,91 @@ final class PanelWindows: NSObject {
         }
     }
 
+    private func glassLogicalSize(_ panel: Panel) -> CGSize {
+        panel == .playlist ? glassPlaylistSize ?? Self.glassPanelSize : Self.glassPanelSize
+    }
+
+    private func layoutGlassPanels(below player: CGRect, within visible: CGRect, excluding closing: Panel? = nil,
+                                   detachedFrames: [Panel: CGRect] = [:]) -> Bool {
+        guard zoomViews[.player]?.glass == true else { return false }
+        let open = visibleGlassPanels(excluding: closing)
+        let ordered = [.player] + open.filter { $0 != .player && !manualPanels.contains($0) }
+        let detached = open.filter { $0 != .player && manualPanels.contains($0) }
+        let base = Self.glassPanelSize
+        let stackSize = CGSize(width: base.width, height: base.height * CGFloat(ordered.count))
+        var scale = PanelScaling.fitted(glassScale ?? defaultGlassScale, logicalSize: stackSize, within: visible.size)
+        for panel in detached {
+            let available = windows[panel]?.screen?.visibleFrame ?? visible
+            scale = PanelScaling.fitted(scale, logicalSize: base, within: available.size)
+        }
+
+        func frameSize(for panel: Panel, within limit: CGSize) -> CGSize {
+            let logical = glassLogicalSize(panel)
+            return CGSize(width: min(limit.width, (logical.width * scale).nextUp).rounded(.down),
+                          height: min(limit.height, logical.height * scale).rounded(.down))
+        }
+
+        let size = frameSize(for: .player, within: visible.size)
+        let anchor = WindowDocking.fit(CGRect(x: player.minX, y: player.maxY - size.height,
+                                              width: size.width, height: size.height), within: visible)
+        let fixedPanelCount = ordered.filter { $0 != .playlist }.count
+        let playlistLimit = CGSize(width: visible.width,
+                                   height: max(0, visible.height - size.height * CGFloat(fixedPanelCount)))
+        let sizes = ordered.dropFirst().map { panel in
+            panel == .playlist ? frameSize(for: panel, within: playlistLimit) : size
+        }
+        guard let frames = WindowDocking.verticalStack(below: anchor, sizes: sizes, within: visible) else { return false }
+
+        func sizePanel(_ panel: Panel, to frame: CGRect) {
+            let minimum = panel == .playlist ? Self.glassPlaylistMinimum : Self.glassPanelSize
+            windows[panel]?.contentMinSize = CGSize(width: (minimum.width * scale).rounded(.down),
+                                                    height: (minimum.height * scale).rounded(.down))
+            if let view = zoomViews[panel], view.zoom != scale { view.zoom = scale }
+            setFrame(frame, for: panel)
+        }
+
+        for (index, panel) in ordered.enumerated() {
+            sizePanel(panel, to: frames[index])
+            if index > 0 { docking.attach(panel, to: ordered[index - 1]) }
+        }
+        for panel in detached {
+            guard let window = windows[panel] else { continue }
+            let available = window.screen?.visibleFrame ?? visible
+            let size = frameSize(for: panel, within: available.size)
+            let original = detachedFrames[panel] ?? window.frame
+            let frame = CGRect(x: original.minX, y: original.maxY - size.height, width: size.width, height: size.height)
+            sizePanel(panel, to: WindowDocking.fit(frame, within: available))
+        }
+        return true
+    }
+
+    private func visibleGlassPanels(excluding closing: Panel? = nil) -> [Panel] {
+        guard panelsBeforeMinimize == nil else { return [] }
+        return ([.player] + stackOrder).filter {
+            $0 != closing && windows[$0]?.isVisible == true && zoomViews[$0]?.glass == true
+        }
+    }
+
+    private func updateResizeGrips(excluding closing: Panel? = nil) {
+        let lowest = visibleGlassPanels(excluding: closing).last
+        for (panel, view) in zoomViews { view.setResizeGripVisible(panel == lowest) }
+    }
+
     @objc private func secondaryWindowClosing(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
               let panel = stackOrder.first(where: { windows[$0] === window }) else { return }
+        panelsBeforeMinimize?.remove(panel)
         layoutDefaultPanels(excluding: panel)
     }
 
     func setBackground(_ color: NSColor, for panel: WindowDocking.Panel) {
         zoomViews[panel]?.setBackground(color)
+    }
+
+    func setGlassAppearance(_ enabled: Bool, for panel: WindowDocking.Panel, size: NSSize? = nil) {
+        guard let view = zoomViews[panel], view.glass != enabled else { return }
+        let fixedSize = enabled ? Self.glassPanelSize : size
+        setGraphicMode(enabled, for: panel, fixedSize: fixedSize, glass: enabled)
     }
 
     func applyArtwork(_ artwork: PanelArtwork, for panel: WindowDocking.Panel) {
@@ -259,30 +435,33 @@ final class PanelWindows: NSObject {
     }
 
     func setGraphicMode(_ graphic: Bool, for panel: WindowDocking.Panel, fixedSize: NSSize? = nil,
-                        modern: Bool = false) {
+                        modern: Bool = false, glass: Bool = false) {
         guard let window = windows[panel], let view = zoomViews[panel], let nativeStyle = nativeStyles[panel],
               let screen = window.screen ?? NSScreen.main else { return }
         let original = window.frame
         let oldSize = view.logicalBodySize
         let wasKey = window.isKeyWindow
-        let minimum = fixedSize ?? (graphic ? ClassicPlaylistView.minimumSize : nativePlaylistMinimum ?? oldSize)
+        let minimum = fixedSize ?? (graphic && !glass ? ClassicPlaylistView.minimumSize : nativePlaylistMinimum ?? oldSize)
         let logicalSize = NSSize(width: max(minimum.width, oldSize.width),
                                  height: max(minimum.height, oldSize.height))
-        let bodySize = fixedSize ?? logicalSize
+        let bodySize = glass ? glassLogicalSize(panel) : fixedSize ?? logicalSize
         var style = nativeStyle
         if graphic { style.remove(.titled) }
-        if modern { style.remove(.resizable) }
+        if modern || glass { style.remove(.resizable) }
 
         isAdjusting = true
         window.styleMask = style
-        window.hasShadow = !graphic
-        window.isOpaque = !modern
-        window.backgroundColor = modern ? .clear : .windowBackgroundColor
-        view.transparent = modern
-        view.logicalGripSize = panel == .playlist && graphic && !modern ? 19 : nil
+        window.hasShadow = !graphic || glass
+        window.isOpaque = !(modern || glass)
+        window.backgroundColor = modern || glass ? .clear : .windowBackgroundColor
+        window.isMovableByWindowBackground = glass
+        view.glass = glass
+        view.transparent = modern || glass
+        view.logicalGripSize = panel == .playlist && graphic && !modern && !glass ? 19 : nil
         let available = screen.visibleFrame
         let limit = window.contentRect(forFrameRect: NSRect(origin: .zero, size: available.size)).size
-        let target = PanelScaling.fitted(panelScales[panel] ?? zoom, logicalSize: minimum, within: limit)
+        let preferred = view.glass ? glassScale ?? defaultGlassScale : panelScales[panel] ?? zoom
+        let target = PanelScaling.fitted(preferred, logicalSize: minimum, within: limit)
         let wanted = view.contentSize(forBody: bodySize, at: target)
         let size = NSSize(width: min(wanted.width, limit.width), height: min(wanted.height, limit.height))
         let frameSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: size)).size
@@ -301,6 +480,7 @@ final class PanelWindows: NSObject {
     func setZoom(_ value: CGFloat) {
         guard (1...4).contains(value), value != zoom || hasCustomScale else { return }
         zoom = value
+        glassScale = nil
         panelScales.removeAll()
         recoverWindows()
         onScaleChange?()
@@ -310,9 +490,11 @@ final class PanelWindows: NSObject {
         guard let window = windows[panel], let view = zoomViews[panel], let minimum = minimumContent[panel],
               let bounds = destination ?? (window.screen ?? NSScreen.main)?.visibleFrame else { return }
         let limit = window.contentRect(forFrameRect: CGRect(origin: .zero, size: bounds.size)).size
-        let target = PanelScaling.fitted(panelScales[panel] ?? zoom, logicalSize: minimum, within: limit)
+        let preferred = view.glass ? glassScale ?? defaultGlassScale : panelScales[panel] ?? zoom
+        let target = PanelScaling.fitted(preferred, logicalSize: minimum, within: limit)
         guard target != view.zoom || window.frame.width > bounds.width || window.frame.height > bounds.height else { return }
-        let logical = window.styleMask.contains(.resizable) ? view.logicalBodySize : minimum
+        let logical = view.glass ? glassLogicalSize(panel)
+            : window.styleMask.contains(.resizable) ? view.logicalBodySize : minimum
         applySize(to: panel, logical: logical, scale: target, from: window.frame, within: bounds)
         undockResize(panel)
     }
@@ -327,12 +509,16 @@ final class PanelWindows: NSObject {
         isAdjusting = true
         view.zoom = scale
         window.contentMinSize = view.contentSize(forBody: minimum, at: scale)
-        window.setFrame(WindowDocking.fit(resized, within: visible), display: window.isVisible)
+        window.setFrame(WindowDocking.fit(resized, within: visible), display: window.isVisible && !isResizingPanel)
         positions[panel] = window.frame
         isAdjusting = false
     }
 
     private func resizePanel(_ source: Panel, event: NSEvent, at mouse: CGPoint) {
+        if zoomViews[source]?.glass == true {
+            resizeGlassStack(source, event: event, at: mouse)
+            return
+        }
         let panel: Panel = source == .equalizer && equalizerDrawerOrigin != nil ? .player : source
         guard let window = windows[panel], let view = zoomViews[panel],
               let minimum = minimumContent[panel] else { return }
@@ -373,13 +559,85 @@ final class PanelWindows: NSObject {
         }
     }
 
+    private func resizeGlassStack(_ source: Panel, event: NSEvent, at mouse: CGPoint) {
+        switch event.type {
+        case .leftMouseDown:
+            let ordered = visibleGlassPanels()
+            guard ordered.first == .player, ordered.last == source,
+                  let player = windows[.player], let view = zoomViews[.player],
+                  let screen = player.screen ?? NSScreen.main else { return }
+            let detachedFrames = windows.filter { manualPanels.contains($0.key) }.mapValues(\.frame)
+            let stack = manualPanels.contains(source) ? [source] : ordered.filter { !manualPanels.contains($0) }
+            let height = stack.reduce(0.0) { $0 + glassLogicalSize($1).height }
+            let logicalSize = CGSize(width: glassLogicalSize(source).width, height: height)
+            glassResize = GlassResize(source: source, logicalSize: logicalSize, mouse: mouse, anchor: player.frame,
+                                      screen: screen.visibleFrame, scale: view.zoom, detachedFrames: detachedFrames)
+        case .leftMouseDragged:
+            guard let resize = glassResize, resize.source == source else { return }
+            let delta = CGPoint(x: mouse.x - resize.mouse.x, y: mouse.y - resize.mouse.y)
+            let requested = min(4, PanelScaling.dragged(from: resize.scale, logicalSize: resize.logicalSize, by: delta,
+                                                       minimum: PanelScaling.glassMinimum))
+            glassScale = abs(requested - defaultGlassScale) < 0.001 ? nil : requested
+            _ = layoutGlassPanels(below: resize.anchor, within: resize.screen, detachedFrames: resize.detachedFrames)
+        case .leftMouseUp:
+            guard glassResize?.source == source else { return }
+            glassResize = nil
+            onScaleChange?()
+        default: break
+        }
+    }
+
+    private func resizeGlassPlaylist(_ direction: ResizeDirection, event: NSEvent, at mouse: CGPoint) {
+        guard direction != .diagonal, let window = windows[.playlist],
+              let view = zoomViews[.playlist], view.glass else { return }
+        switch event.type {
+        case .leftMouseDown:
+            guard let screen = window.screen ?? NSScreen.main else { return }
+            glassPlaylistResize = GlassPlaylistResize(direction: direction, mouse: mouse, frame: window.frame,
+                                                      screen: screen.visibleFrame, scale: view.zoom)
+        case .leftMouseDragged:
+            guard let resize = glassPlaylistResize, resize.direction == direction else { return }
+            var frame = resize.frame
+            var logical = glassLogicalSize(.playlist)
+            if direction == .horizontal {
+                let maxWidth = max(frame.width, floor(resize.screen.maxX - frame.minX))
+                let minWidth = min(frame.width, ceil(Self.glassPlaylistMinimum.width * resize.scale))
+                frame.size.width = min(maxWidth, max(minWidth, (frame.width + mouse.x - resize.mouse.x).rounded()))
+                if frame.width != window.frame.width { logical.width = frame.width / resize.scale }
+            }
+            if direction == .vertical {
+                let maxHeight = max(frame.height, floor(frame.maxY - resize.screen.minY))
+                let minHeight = min(frame.height, ceil(Self.glassPlaylistMinimum.height * resize.scale))
+                frame.size.height = min(maxHeight, max(minHeight, (frame.height - mouse.y + resize.mouse.y).rounded()))
+                frame.origin.y = resize.frame.maxY - frame.height
+                if frame.height != window.frame.height { logical.height = frame.height / resize.scale }
+            }
+            guard frame != window.frame else { return }
+            glassPlaylistSize = logical
+            setFrame(frame, for: .playlist)
+        case .leftMouseUp:
+            guard glassPlaylistResize?.direction == direction else { return }
+            glassPlaylistResize = nil
+            onScaleChange?()
+        default:
+            break
+        }
+    }
+
     @objc private func windowMoved(_ notification: Notification) {
-        guard !isAdjusting, let window = notification.object as? NSWindow,
+        guard !isAdjusting, !isResizingPanel, let window = notification.object as? NSWindow,
               let panel = windows.first(where: { $0.value === window })?.key,
               let last = positions[panel], last.origin != window.frame.origin else { return }
         let current = window.frame
         positions[panel] = current
         if panel == .equalizer, equalizerDrawerOrigin != nil { return }
+        if panel == .player, zoomViews[panel]?.glass == true, window.isVisible {
+            let offset = CGPoint(x: current.minX - last.minX, y: current.minY - last.minY)
+            translate(Set(visibleGlassPanels()).subtracting([.player]), by: offset)
+            drag = Drag(panel: .player, original: last, detached: true)
+            scheduleSettle()
+            return
+        }
         guard NSEvent.pressedMouseButtons & 1 != 0 || drag?.panel == panel else { return }
         if drag?.panel != panel {
             drag = Drag(panel: panel, original: last, detached: docking.parent(of: panel) == nil)
@@ -397,12 +655,14 @@ final class PanelWindows: NSObject {
                 return
             }
         }
-        translate(docking.branch(from: panel).subtracting([panel]), by: offset)
+        let branch = docking.branch(from: panel)
+        if panel != .player { manualPanels.formUnion(branch) }
+        translate(branch.subtracting([panel]), by: offset)
         scheduleSettle()
     }
 
     @objc private func windowResized(_ notification: Notification) {
-        guard !isAdjusting, let window = notification.object as? NSWindow,
+        guard !isAdjusting, !isResizingPanel, let window = notification.object as? NSWindow,
               let panel = windows.first(where: { $0.value === window })?.key,
               let old = positions[panel],
               abs(old.width - window.frame.width) > 0.5 || abs(old.height - window.frame.height) > 0.5 else { return }
@@ -430,7 +690,7 @@ final class PanelWindows: NSObject {
     }
 
     private func settleDrag() {
-        guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        guard !isResizingPanel, NSEvent.pressedMouseButtons & 1 == 0 else { return }
         settleTimer?.invalidate()
         settleTimer = nil
         guard let drag, let window = windows[drag.panel] else { return }
@@ -441,21 +701,27 @@ final class PanelWindows: NSObject {
             return
         }
         if drag.panel == .player {
-            let visible = window.screen?.visibleFrame
-            for panel in branch { applyZoom(to: panel, on: visible) }
+            if zoomViews[.player]?.glass != true {
+                let visible = window.screen?.visibleFrame
+                for panel in branch { applyZoom(to: panel, on: visible) }
+            }
             layoutDefaultPanels()
             return
         }
         manualPanels.formUnion(branch)
-        let previousZoom = zoomViews[drag.panel]?.zoom
-        applyZoom(to: drag.panel)
-        if zoomViews[drag.panel]?.zoom != previousZoom { return }
+        let glass = zoomViews[drag.panel]?.glass == true
+        if !glass {
+            let previousZoom = zoomViews[drag.panel]?.zoom
+            applyZoom(to: drag.panel)
+            if zoomViews[drag.panel]?.zoom != previousZoom { return }
+        }
         let candidates = windows.filter { $0.value.isVisible }.mapValues(\.frame)
         if let snap = docking.closestSnap(for: drag.panel, frame: window.frame, visible: candidates) {
             let delta = CGPoint(x: snap.frame.minX - window.frame.minX, y: snap.frame.minY - window.frame.minY)
             translate(branch, by: delta)
             docking.attach(drag.panel, to: snap.target)
         }
+        if glass { layoutDefaultPanels() }
     }
 
     private func translate(_ panels: Set<Panel>, by offset: CGPoint) {
@@ -477,14 +743,14 @@ final class PanelWindows: NSObject {
     private func setFrame(_ frame: CGRect, for panel: Panel) {
         guard let window = windows[panel], frame != window.frame else { return }
         isAdjusting = true
-        window.setFrame(frame, display: window.isVisible)
+        window.setFrame(frame, display: window.isVisible && !isResizingPanel)
         positions[panel] = window.frame
         isAdjusting = false
     }
 
     @objc private func recoverWindows() {
         guard let screen = NSScreen.main else { return }
-        for panel in WindowDocking.Panel.allCases { applyZoom(to: panel) }
+        for panel in WindowDocking.Panel.allCases where zoomViews[panel]?.glass != true { applyZoom(to: panel) }
         var recovered = Set<Panel>()
         for panel in WindowDocking.Panel.allCases where !recovered.contains(panel) {
             guard docking.parent(of: panel) == nil, let window = windows[panel] else { continue }
@@ -515,7 +781,22 @@ final class PanelWindows: NSObject {
 private final class PanelZoomView: NSView {
     private let content: NSView
     private let scaledCoordinates = NSView()
-    private let handle = PanelResizeHandle(frame: .zero)
+    private let handle = PanelResizeHandle(direction: .diagonal)
+    private let rightEdge = PanelResizeHandle(direction: .horizontal)
+    private let bottomEdge = PanelResizeHandle(direction: .vertical)
+    private let shell = GlassPanelShell(frame: .zero)
+    private let windowControls = NSStackView()
+    private let allowsMinimize: Bool
+    var glass = false {
+        didSet {
+            shell.isHidden = !glass
+            windowControls.isHidden = !glass
+            handle.glassStyle = glass
+            handle.isHidden = glass
+            updatePlaylistEdges()
+            updateContentFrame()
+        }
+    }
     private var background: NSColor?
     var transparent = false {
         didSet { updateBackground() }
@@ -524,6 +805,19 @@ private final class PanelZoomView: NSView {
     var onResize: ((NSEvent, CGPoint) -> Void)? {
         didSet { handle.onResize = onResize }
     }
+    var onPlaylistEdgeResize: ((ResizeDirection, NSEvent, CGPoint) -> Void)? {
+        didSet {
+            rightEdge.onResize = { [weak self] event, point in self?.onPlaylistEdgeResize?(.horizontal, event, point) }
+            bottomEdge.onResize = { [weak self] event, point in self?.onPlaylistEdgeResize?(.vertical, event, point) }
+            updatePlaylistEdges()
+        }
+    }
+
+    private func updatePlaylistEdges() {
+        rightEdge.isHidden = !(glass && onPlaylistEdgeResize != nil)
+        bottomEdge.isHidden = rightEdge.isHidden
+    }
+
     var logicalGripSize: CGFloat? {
         didSet { updateContentFrame() }
     }
@@ -531,13 +825,40 @@ private final class PanelZoomView: NSView {
         didSet { updateContentFrame() }
     }
 
-    init(content: NSView) {
+    init(content: NSView, allowsMinimize: Bool) {
         self.content = content
+        self.allowsMinimize = allowsMinimize
         super.init(frame: content.frame)
         content.autoresizingMask = []
         addSubview(scaledCoordinates)
+        scaledCoordinates.addSubview(shell)
         scaledCoordinates.addSubview(content)
+        scaledCoordinates.addSubview(windowControls)
+        rightEdge.setAccessibilityIdentifier("playlist.resize.width")
+        bottomEdge.setAccessibilityIdentifier("playlist.resize.height")
+        handle.setAccessibilityIdentifier("panel.resize.corner")
+        addSubview(rightEdge)
+        addSubview(bottomEdge)
         addSubview(handle)
+        updatePlaylistEdges()
+        for (symbol, label, action, id) in [
+            ("minus", "classic.minimize", #selector(minimizeGlassWindow), "glass.minimize"),
+            ("xmark", "classic.close", #selector(closeGlassWindow), "glass.close")
+        ] where allowsMinimize || id != "glass.minimize" {
+            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: localized(label))
+                                  ?? NSImage(), target: self, action: action)
+            button.isBordered = false
+            button.contentTintColor = NSColor(srgbRed: 0.71, green: 0.86, blue: 1, alpha: 1)
+            button.toolTip = localized(label)
+            button.setAccessibilityLabel(localized(label))
+            button.setAccessibilityIdentifier(id)
+            button.widthAnchor.constraint(equalToConstant: 25).isActive = true
+            windowControls.addArrangedSubview(button)
+        }
+        windowControls.spacing = 2
+        windowControls.alignment = .centerY
+        shell.isHidden = true
+        windowControls.isHidden = true
         updateContentFrame()
     }
 
@@ -547,8 +868,15 @@ private final class PanelZoomView: NSView {
         NSSize(width: bounds.width / zoom, height: bounds.height / zoom)
     }
 
+    @objc private func closeGlassWindow() { window?.performClose(nil) }
+    @objc private func minimizeGlassWindow() { window?.performMiniaturize(nil) }
+
     func contentSize(forBody size: NSSize, at scale: CGFloat) -> NSSize {
         NSSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    func setResizeGripVisible(_ visible: Bool) {
+        handle.isHidden = glass && !visible
     }
 
     func setBackground(_ color: NSColor) {
@@ -569,12 +897,119 @@ private final class PanelZoomView: NSView {
     private func updateContentFrame() {
         scaledCoordinates.frame = bounds
         let handleSize = max(15, (logicalGripSize ?? 0) * zoom)
-        handle.frame = CGRect(x: bounds.maxX - handleSize, y: bounds.minY, width: handleSize, height: handleSize)
+        let handleRightInset = glass ? 7 * zoom : 0
+        let handleBottomInset = glass ? 3 * zoom : 0
+        handle.frame = CGRect(x: bounds.maxX - handleSize - handleRightInset, y: bounds.minY + handleBottomInset,
+                              width: handleSize, height: handleSize)
+        let edgeDepth = max(7, 8 * zoom)
+        rightEdge.frame = CGRect(x: bounds.maxX - edgeDepth, y: bounds.height * 0.17,
+                                 width: edgeDepth, height: bounds.height * 0.23)
+        bottomEdge.frame = CGRect(x: bounds.width * 0.15, y: bounds.minY,
+                                  width: bounds.width * 0.70, height: edgeDepth)
+        window?.invalidateCursorRects(for: handle)
+        window?.invalidateCursorRects(for: rightEdge)
+        window?.invalidateCursorRects(for: bottomEdge)
         let logicalSize = logicalBodySize
         scaledCoordinates.setBoundsSize(logicalSize)
         content.frame = NSRect(origin: .zero, size: logicalSize)
+        shell.frame = content.frame
+        let controlsWidth: CGFloat = allowsMinimize ? 52 : 25
+        windowControls.frame = CGRect(x: max(0, logicalSize.width - 32 - controlsWidth),
+                                      y: max(0, logicalSize.height - 25), width: controlsWidth, height: 21)
         content.needsLayout = true
         content.needsDisplay = true
+    }
+}
+
+@available(macOS 26.0, *)
+@MainActor
+final class GlassControlPlate: NSView {
+    init(behind controls: NSView, in container: NSView) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        clipsToBounds = true
+        layer?.masksToBounds = true
+        let glass = NSGlassEffectView(frame: bounds)
+        glass.cornerRadius = 11
+        glass.tintColor = NSColor(srgbRed: 0.20, green: 0.37, blue: 0.59, alpha: 0.22)
+        glass.autoresizingMask = [.width, .height]
+        addSubview(glass)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(false)
+        container.addSubview(self, positioned: .below, relativeTo: controls)
+        NSLayoutConstraint.activate([
+            leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: -5),
+            trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: 5),
+            topAnchor.constraint(equalTo: controls.topAnchor, constant: -3),
+            bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: 3)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+@MainActor
+private final class GlassPanelShell: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.75, dy: 0.75)
+        guard rect.width > 224, rect.height > 145 else { return }
+        let left = rect.minX, right = rect.maxX, bottom = rect.minY, top = rect.maxY
+        let outline = NSBezierPath()
+        outline.move(to: CGPoint(x: left + 42, y: top))
+        let shoulder = min(10, rect.height * 0.04)
+        outline.line(to: CGPoint(x: rect.midX - 63, y: top))
+        outline.curve(to: CGPoint(x: rect.midX - 34, y: top - shoulder),
+                      controlPoint1: CGPoint(x: rect.midX - 51, y: top),
+                      controlPoint2: CGPoint(x: rect.midX - 46, y: top - shoulder))
+        outline.line(to: CGPoint(x: rect.midX + 34, y: top - shoulder))
+        outline.curve(to: CGPoint(x: rect.midX + 63, y: top),
+                      controlPoint1: CGPoint(x: rect.midX + 46, y: top - shoulder),
+                      controlPoint2: CGPoint(x: rect.midX + 51, y: top))
+        outline.line(to: CGPoint(x: right - 48, y: top))
+        outline.curve(to: CGPoint(x: right - 27, y: top - 8),
+                      controlPoint1: CGPoint(x: right - 37, y: top),
+                      controlPoint2: CGPoint(x: right - 31, y: top - 4))
+        outline.line(to: CGPoint(x: right - 5, y: top - 30))
+        outline.curve(to: CGPoint(x: right, y: top - 44),
+                      controlPoint1: CGPoint(x: right - 1, y: top - 34),
+                      controlPoint2: CGPoint(x: right, y: top - 38))
+        outline.line(to: CGPoint(x: right, y: rect.midY + 27))
+        outline.curve(to: CGPoint(x: right - 9, y: rect.midY),
+                      controlPoint1: CGPoint(x: right, y: rect.midY + 13),
+                      controlPoint2: CGPoint(x: right - 9, y: rect.midY + 10))
+        outline.curve(to: CGPoint(x: right, y: rect.midY - 27),
+                      controlPoint1: CGPoint(x: right - 9, y: rect.midY - 10),
+                      controlPoint2: CGPoint(x: right, y: rect.midY - 13))
+        outline.line(to: CGPoint(x: right, y: bottom + 29))
+        outline.curve(to: CGPoint(x: right - 26, y: bottom),
+                      controlPoint1: CGPoint(x: right, y: bottom + 11),
+                      controlPoint2: CGPoint(x: right - 9, y: bottom))
+        outline.line(to: CGPoint(x: left + 43, y: bottom))
+        outline.curve(to: CGPoint(x: left + 23, y: bottom + 8),
+                      controlPoint1: CGPoint(x: left + 33, y: bottom),
+                      controlPoint2: CGPoint(x: left + 28, y: bottom + 3))
+        outline.line(to: CGPoint(x: left + 5, y: bottom + 26))
+        outline.curve(to: CGPoint(x: left, y: bottom + 40),
+                      controlPoint1: CGPoint(x: left + 1, y: bottom + 30),
+                      controlPoint2: CGPoint(x: left, y: bottom + 35))
+        outline.line(to: CGPoint(x: left, y: top - 37))
+        outline.curve(to: CGPoint(x: left + 42, y: top),
+                      controlPoint1: CGPoint(x: left, y: top - 15),
+                      controlPoint2: CGPoint(x: left + 19, y: top))
+        outline.close()
+
+        let highlight = NSColor(srgbRed: 0.25, green: 0.44, blue: 0.67, alpha: 0.97)
+        let deepBlue = NSColor(srgbRed: 0.06, green: 0.14, blue: 0.25, alpha: 0.98)
+        let edgeBlue = NSColor(srgbRed: 0.14, green: 0.29, blue: 0.46, alpha: 0.98)
+        NSGradient(colorsAndLocations: (edgeBlue, 0), (deepBlue, 0.32), (deepBlue, 0.73), (highlight, 1))?
+            .draw(in: outline, angle: 75)
+        NSColor(srgbRed: 0.48, green: 0.76, blue: 1, alpha: 0.78).setStroke()
+        outline.lineWidth = 1.5
+        outline.stroke()
     }
 }
 
@@ -583,28 +1018,91 @@ private final class PanelResizeHandle: NSView {
     var onResize: ((NSEvent, CGPoint) -> Void)?
     private var hoverArea: NSTrackingArea?
     private var highlighted = false
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .crosshair)
+    var glassStyle = false {
+        didSet { needsDisplay = true }
     }
 
+    private let direction: ResizeDirection
+
+    init(direction: ResizeDirection) {
+        self.direction = direction
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var resizeCursor: NSCursor {
+        if #available(macOS 15, *) {
+            switch direction {
+            case .horizontal: return .frameResize(position: .right, directions: .all)
+            case .vertical: return .frameResize(position: .bottom, directions: .all)
+            case .diagonal: return .frameResize(position: .bottomRight, directions: .all)
+            }
+        }
+        switch direction {
+        case .horizontal: return .resizeLeftRight
+        case .vertical: return .resizeUpDown
+        case .diagonal: return Self.legacyDiagonalCursor
+        }
+    }
+
+    private static let legacyDiagonalCursor: NSCursor = {
+        let horizontal = NSCursor.resizeLeftRight
+        let size = NSSize(width: 28, height: 28)
+        let image = NSImage(size: size, flipped: false) { bounds in
+            let transform = NSAffineTransform()
+            transform.translateX(by: bounds.midX, yBy: bounds.midY)
+            transform.rotate(byDegrees: -45)
+            transform.concat()
+            horizontal.image.draw(at: CGPoint(x: -horizontal.hotSpot.x,
+                                               y: horizontal.hotSpot.y - horizontal.image.size.height),
+                                  from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        return NSCursor(image: image, hotSpot: CGPoint(x: size.width / 2, y: size.height / 2))
+    }()
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: resizeCursor)
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func updateTrackingAreas() {
-        if let hoverArea { removeTrackingArea(hoverArea) }
+        super.updateTrackingAreas()
+        guard hoverArea == nil else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverArea = area
-        super.updateTrackingAreas()
     }
 
     override func mouseEntered(with event: NSEvent) { showGrip(true) }
     override func mouseExited(with event: NSEvent) { showGrip(false) }
 
     override func mouseDown(with event: NSEvent) { forward(event) }
-    override func mouseDragged(with event: NSEvent) { forward(event) }
+    override func mouseDragged(with event: NSEvent) {
+        resizeCursor.set()
+        forward(event)
+    }
     override func mouseUp(with event: NSEvent) { forward(event) }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard direction == .diagonal else { return }
+        if glassStyle {
+            NSColor(srgbRed: 0.62, green: 0.83, blue: 1, alpha: highlighted ? 0.92 : 0.47).setStroke()
+            let lines = NSBezierPath()
+            lines.lineWidth = 1
+            lines.lineCapStyle = .round
+            for (x, y) in [(4.5, 3.5), (4.5, 7.0)] {
+                lines.move(to: CGPoint(x: bounds.maxX - x - 4, y: y))
+                lines.line(to: CGPoint(x: bounds.maxX - x, y: y + 4))
+            }
+            lines.stroke()
+            return
+        }
         guard highlighted else { return }
         let shape = NSBezierPath(roundedRect: bounds, xRadius: 2, yRadius: 2)
         NSColor.black.withAlphaComponent(0.66).setFill()
@@ -621,7 +1119,7 @@ private final class PanelResizeHandle: NSView {
 
     private func forward(_ event: NSEvent) {
         guard let window else { return }
-        onResize?(event, window.convertPoint(toScreen: event.locationInWindow))
+        onResize?(event, resizeLocation(event, in: window))
     }
 
     private func showGrip(_ value: Bool) {

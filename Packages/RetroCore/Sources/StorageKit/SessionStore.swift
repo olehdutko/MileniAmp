@@ -14,9 +14,11 @@ public struct SavedSession: Codable, Equatable, Sendable {
     public var shuffle = false
     public var equalizer = EqualizerSettings.flat
     public var equalizerEnabled = false
-    public var theme = "graphite"
+    public var theme = "glass"
     public var visualizer = "spectrum"
     public var zoom = 1
+    public var glassScale: Double?
+    public var glassPlaylistSize: CGSize?
     public var remainingTime = false
     public var windows: [String: Panel] = [:]
 
@@ -51,7 +53,12 @@ public struct SavedSession: Codable, Equatable, Sendable {
     func validate() throws {
         guard schemaVersion == 1 else { throw SessionStore.StoreError.version }
         guard position.isFinite, position >= 0, volume.isFinite, balance.isFinite,
-              (1...4).contains(zoom), queue.count <= 10_000,
+              (1...4).contains(zoom),
+              glassScale.map({ PanelScaling.isValid(CGFloat($0), minimum: PanelScaling.glassMinimum) && $0 <= 4 }) ?? true,
+              glassPlaylistSize.map({ size in
+                  [size.width, size.height].allSatisfy { $0.isFinite && $0 > 0 && $0 < 100_000 }
+              }) ?? true,
+              queue.count <= 10_000,
               Set(queue.map(\.id)).count == queue.count,
               queue.allSatisfy({
                   $0.url.isFileURL &&

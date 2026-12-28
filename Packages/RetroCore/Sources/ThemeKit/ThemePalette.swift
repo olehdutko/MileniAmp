@@ -35,6 +35,14 @@ public struct ThemePalette: Codable, Equatable, Sendable {
         self.displayBackground = displayBackground
     }
 
+    public static let glass = ThemePalette(
+        background: ThemeColor(9, 18, 35), panel: ThemeColor(13, 27, 49),
+        foreground: ThemeColor(233, 245, 255), accent: ThemeColor(118, 203, 255),
+        playing: ThemeColor(255, 203, 105),
+        visualizer: [ThemeColor(102, 196, 255), ThemeColor(255, 190, 70)],
+        displayBackground: ThemeColor(8, 25, 44)
+    )
+
     public static let graphite = ThemePalette(
         background: ThemeColor(28, 33, 41), panel: ThemeColor(32, 36, 43),
         foreground: ThemeColor(236, 240, 246), accent: ThemeColor(94, 212, 245),

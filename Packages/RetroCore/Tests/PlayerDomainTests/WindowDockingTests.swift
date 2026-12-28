@@ -57,6 +57,10 @@ import Testing
     let size = CGSize(width: 320, height: 100)
     #expect(PanelScaling.dragged(from: 1, logicalSize: size, by: CGPoint(x: 160, y: -50)) == 1.5)
     #expect(PanelScaling.dragged(from: 1, logicalSize: size, by: CGPoint(x: -160, y: 50)) == 0.75)
+    #expect(PanelScaling.dragged(from: PanelScaling.glassDefault, logicalSize: size, by: .zero,
+                                 minimum: PanelScaling.glassMinimum) == 0.7)
+    #expect(PanelScaling.dragged(from: PanelScaling.glassDefault, logicalSize: size, by: CGPoint(x: -160, y: 50),
+                                 minimum: PanelScaling.glassMinimum) == PanelScaling.glassMinimum)
     #expect(PanelScaling.dragged(from: 2, logicalSize: size, by: CGPoint(x: 1600, y: -500)) == 7)
     #expect(PanelScaling.fitted(3, logicalSize: size, within: CGSize(width: 800, height: 900)) == 2.5)
     #expect(PanelScaling.fitted(3, logicalSize: size, within: CGSize(width: 1920, height: 1080)) == 3)

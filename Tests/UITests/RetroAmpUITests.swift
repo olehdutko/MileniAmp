@@ -23,6 +23,18 @@ final class RetroAmpUITests: XCTestCase {
         app.typeKey("e", modifierFlags: .command)
         let eq = app.windows["Equalizer"]
         XCTAssertTrue(eq.waitForExistence(timeout: 5))
+        XCTAssertEqual(player.frame.width, eq.frame.width, accuracy: 1)
+        XCTAssertEqual(eq.frame.width, playlist.frame.width, accuracy: 1)
+        XCTAssertEqual(player.frame.height, eq.frame.height, accuracy: 1)
+        XCTAssertEqual(eq.frame.height, playlist.frame.height, accuracy: 1)
+        XCTAssertEqual(player.frame.minX, eq.frame.minX, accuracy: 1)
+        XCTAssertEqual(eq.frame.minX, playlist.frame.minX, accuracy: 1)
+        XCTAssertEqual(player.frame.maxY, eq.frame.minY, accuracy: 1)
+        XCTAssertEqual(eq.frame.maxY, playlist.frame.minY, accuracy: 1)
+        XCTAssertTrue(playlist.popUpButtons["Playlists"].exists)
+        XCTAssertTrue(player.buttons["glass.minimize"].exists)
+        XCTAssertFalse(eq.buttons["glass.minimize"].exists)
+        XCTAssertFalse(playlist.buttons["glass.minimize"].exists)
         let enabled = eq.checkBoxes["eq.enabled"]
         XCTAssertTrue(enabled.exists)
         enabled.click()
@@ -47,7 +59,7 @@ final class RetroAmpUITests: XCTestCase {
         player.buttons["player.equalizer"].click()
         XCTAssertTrue(equalizer.waitForExistence(timeout: 5))
 
-        equalizer.buttons["_XCUI:CloseWindow"].click()
+        equalizer.buttons["glass.close"].click()
         XCTAssertTrue(equalizer.waitForNonExistence(timeout: 5))
         XCTAssertTrue(player.exists)
         XCTAssertTrue(playlist.exists)
@@ -57,7 +69,7 @@ final class RetroAmpUITests: XCTestCase {
         let windowMenu = app.menuBars.menuBarItems["Window"]
         windowMenu.click()
         windowMenu.menuItems["MileniAmp"].click()
-        let close = player.buttons["_XCUI:CloseWindow"]
+        let close = player.buttons["glass.close"]
         XCTAssertTrue(close.isHittable)
         close.click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))

@@ -47,7 +47,7 @@
 "playlist.current" = "Поточний трек: %@";
 "noAudioFiles" = "Аудіофайлів не знайдено.";
 "importError" = "Не вдалося прочитати вибрані файли або папки.";
-"playlist.files" = "Файли списків";
+"playlist.files" = "Плейлісти";
 "playlist.menu" = "Меню плейлиста";
 "playlist.import" = "Імпортувати плейлист…";
 "playlist.exportM3U8" = "Експортувати M3U8…";
@@ -81,6 +81,7 @@
 "eq.presetWriteError" = "Не вдалося зберегти зміни пресетів.";
 "windowZoom" = "Масштаб панелей";
 "theme.menu" = "Тема";
+"theme.glass" = "Liquid Glass";
 "theme.graphite" = "Графіт";
 "theme.retro" = "Ретро";
 "theme.plum" = "Слива";

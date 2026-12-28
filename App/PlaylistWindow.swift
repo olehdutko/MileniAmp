@@ -12,7 +12,11 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private let files = NSPopUpButton(frame: .zero, pullsDown: true)
     private weak var content: NSView?
     private weak var nativeControls: NSView?
+    private var glassControlPlate: NSView?
     private var nativeConstraints: [NSLayoutConstraint] = []
+    private var playlistTop: NSLayoutConstraint?
+    private var playlistFooterLeading: NSLayoutConstraint?
+    private var playlistFooterBottom: NSLayoutConstraint?
     private var classicView: ClassicPlaylistView?
     private var skinID: UUID?
     private(set) var modernView: ModernSkinView?
@@ -24,6 +28,8 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private var entries: [QueueEntry] = []
     private var activeID: UUID?
     private var palette = ThemePalette.graphite
+    private var glassAppearance = false
+    private static let glassRowHeight: CGFloat = 23
     private struct ImportBatch: Sendable {
         let entries: [QueueEntry]
         var skipped: Int = 0
@@ -36,7 +42,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         self.player = player
         let window = RetroAmpPanelWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 300),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .resizable],
             backing: .buffered, defer: false
         )
         super.init(window: window)
@@ -102,14 +108,20 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
+        let top = scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 14)
+        let leading = controls.leadingAnchor.constraint(equalTo: scroll.leadingAnchor)
+        let bottom = controls.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
+        playlistTop = top
+        playlistFooterLeading = leading
+        playlistFooterBottom = bottom
         nativeConstraints = [
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
-            scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
+            top,
             scroll.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -12),
-            controls.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            leading,
             controls.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
-            controls.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
+            bottom
         ]
         NSLayoutConstraint.activate(nativeConstraints)
     }
@@ -134,6 +146,34 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         table.selectRowIndexes(selected, byExtendingSelection: false)
     }
 
+    func setGlassAppearance(_ glass: Bool) {
+        playlistTop?.constant = glass ? 31 : 14
+        playlistFooterLeading?.constant = glass ? 15 : 0
+        playlistFooterBottom?.constant = glass ? -20 : -14
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = glass ? 12 : 0
+        scroll.layer?.masksToBounds = glass
+        if classicView == nil, modernView == nil {
+            scroll.borderType = glass ? .noBorder : .bezelBorder
+            table.headerView = glass ? nil : columnHeader
+        }
+        if #available(macOS 26, *), glass, glassControlPlate == nil, let nativeControls, let content {
+            glassControlPlate = GlassControlPlate(behind: nativeControls, in: content)
+        }
+        glassControlPlate?.isHidden = !glass
+        for button in [add, remove, clear] {
+            button.bezelStyle = .rounded
+            button.font = .systemFont(ofSize: 13, weight: glass ? .semibold : .regular)
+        }
+        if glassAppearance != glass {
+            let selected = table.selectedRowIndexes
+            glassAppearance = glass
+            if classicView == nil, modernView == nil { table.rowHeight = glass ? Self.glassRowHeight : 17 }
+            table.reloadData()
+            table.selectRowIndexes(selected, byExtendingSelection: false)
+        }
+    }
+
     func applySkin(_ theme: ThemeManifest?) -> PanelArtwork? {
         guard let content, let nativeControls, theme?.id != skinID else { return nil }
         skinID = theme?.id
@@ -153,7 +193,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         modernView = modern
         nativeControls.isHidden = classic != nil || modern != nil
         table.headerView = nativeControls.isHidden ? nil : columnHeader
-        table.rowHeight = classic == nil ? 17 : 13
+        table.rowHeight = classic == nil ? (glassAppearance && modern == nil ? Self.glassRowHeight : 17) : 13
         table.intercellSpacing = classic == nil ? NSSize(width: 3, height: 2) : .zero
         scroll.hasVerticalScroller = classic == nil
         scroll.borderType = nativeControls.isHidden ? .noBorder : .bezelBorder
@@ -340,6 +380,8 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let label = NSTextField(labelWithString: active ? "▶  " + displayedName : displayedName)
         if classicView != nil {
             label.font = palette.playlistFontName.flatMap { NSFont(name: $0, size: 9) } ?? .systemFont(ofSize: 9)
+        } else if glassAppearance {
+            label.font = NSFont(name: "Menlo-Regular", size: 17) ?? .monospacedSystemFont(ofSize: 17, weight: .regular)
         }
         let skinColors = modernView?.playlistColors
         let ink = active ? skinColors?.current ?? (classicView != nil ? palette.playing : palette.foreground)

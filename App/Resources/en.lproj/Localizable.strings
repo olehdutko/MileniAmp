@@ -47,7 +47,7 @@
 "playlist.current" = "Current track: %@";
 "noAudioFiles" = "No audio files found.";
 "importError" = "Could not read the selected files or folders.";
-"playlist.files" = "Playlist Files";
+"playlist.files" = "Playlists";
 "playlist.menu" = "Playlist menu";
 "playlist.import" = "Import Playlist…";
 "playlist.exportM3U8" = "Export M3U8…";
@@ -81,6 +81,7 @@
 "eq.presetWriteError" = "Could not save preset changes.";
 "windowZoom" = "Panel Scale";
 "theme.menu" = "Theme";
+"theme.glass" = "Liquid Glass";
 "theme.graphite" = "Graphite";
 "theme.retro" = "Retro";
 "theme.plum" = "Plum";
