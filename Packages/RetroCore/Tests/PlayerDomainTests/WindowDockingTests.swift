@@ -118,3 +118,32 @@ import Testing
     #expect(docking.branch(from: .player) == [.player])
     #expect(docking.branch(from: .equalizer) == [.equalizer, .playlist])
 }
+
+@Test func slowlyMovingBetweenOffsetDisplaysKeepsDockedSeams() throws {
+    var docking = WindowDocking()
+    docking.attach(.equalizer, to: .player)
+    docking.attach(.playlist, to: .equalizer)
+    let main = CGRect(x: -263, y: 610, width: 429, height: 187)
+    // Only the root's position anchors the stack. The other origins may come from different displays.
+    let originals: [WindowDocking.Panel: CGRect] = [
+        .player: main,
+        .equalizer: CGRect(x: -260, y: 400, width: 429, height: 187),
+        .playlist: CGRect(x: -250, y: 350, width: 540, height: 231)
+    ]
+
+    for step in 0...180 {
+        let offset = CGPoint(x: 2 * step, y: -step)
+        let frames = docking.movedFrames(from: originals, by: offset)
+        let player = try #require(frames[.player])
+        let equalizer = try #require(frames[.equalizer])
+        let playlist = try #require(frames[.playlist])
+        #expect(player == main.offsetBy(dx: offset.x, dy: offset.y))
+        #expect(player.minX == equalizer.minX && equalizer.minX == playlist.minX)
+        #expect(player.minY == equalizer.maxY && equalizer.minY == playlist.maxY)
+        #expect(playlist.size == originals[.playlist]?.size)
+    }
+
+    docking.detach(.playlist)
+    let frames = docking.movedFrames(from: originals, by: CGPoint(x: 360, y: -180))
+    #expect(frames[.playlist] == originals[.playlist]?.offsetBy(dx: 360, dy: -180))
+}

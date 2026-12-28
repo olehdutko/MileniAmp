@@ -76,6 +76,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let title = NSTextField(labelWithString: "")
     private let trackDisplay = NSStackView()
     private let status = NSTextField(labelWithString: "")
+    private let glassStatus = NSTextField(labelWithString: "")
+    private let glassHeader = NSView()
+    private var glassHeaderClearance: NSLayoutConstraint?
+    private var glassTrackHeight: NSLayoutConstraint?
     private let elapsed = NSButton()
     private let total = NSTextField(labelWithString: "")
     private let seek = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
@@ -329,10 +333,14 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         autosave.schedule(current, immediate: queueChanged)
     }
 
-    private func configureDockIcon() {
+    private lazy var appIcon: NSImage? = {
         guard let resource = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
-              let url = Bundle.main.url(forResource: resource, withExtension: nil),
-              let image = NSImage(contentsOf: url) else { return }
+              let url = Bundle.main.url(forResource: resource, withExtension: nil) else { return nil }
+        return NSImage(contentsOf: url)
+    }()
+
+    private func configureDockIcon() {
+        guard let image = appIcon else { return }
         let tile = NSApp.dockTile
         tile.contentView = MileniAmpDockIconView(image: image, size: tile.size)
         tile.display()
@@ -458,9 +466,13 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         title.lineBreakMode = .byTruncatingMiddle
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.setAccessibilityIdentifier("player.title")
-        status.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
-        status.lineBreakMode = .byTruncatingTail
-        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for label in [status, glassStatus] {
+            label.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setAccessibilityIdentifier("player.status")
+        }
+        glassStatus.alignment = .right
         elapsed.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         elapsed.bezelStyle = .rounded
         elapsed.target = self
@@ -548,10 +560,12 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         layout.spacing = 12
         layout.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(layout)
+        let centerLayout = layout.centerYAnchor.constraint(equalTo: content.centerYAnchor)
+        centerLayout.priority = .defaultLow
         NSLayoutConstraint.activate([
             layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
             layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
-            layout.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            centerLayout,
             status.widthAnchor.constraint(lessThanOrEqualTo: layout.widthAnchor),
             trackDisplay.widthAnchor.constraint(equalTo: layout.widthAnchor),
             timeRow.widthAnchor.constraint(equalTo: layout.widthAnchor),
@@ -559,6 +573,32 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             options.widthAnchor.constraint(equalTo: layout.widthAnchor),
             divider.widthAnchor.constraint(equalTo: layout.widthAnchor)
         ])
+        let logo = NSImageView()
+        logo.image = appIcon
+        logo.imageScaling = .scaleProportionallyUpOrDown
+        logo.setAccessibilityElement(false)
+        glassHeader.isHidden = true
+        glassHeader.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(glassHeader)
+        for view in [logo, glassStatus] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            glassHeader.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            glassHeader.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            glassHeader.leadingAnchor.constraint(equalTo: layout.leadingAnchor),
+            glassHeader.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -96),
+            glassHeader.heightAnchor.constraint(equalToConstant: 56),
+            logo.leadingAnchor.constraint(equalTo: glassHeader.leadingAnchor),
+            logo.centerYAnchor.constraint(equalTo: glassHeader.centerYAnchor),
+            logo.widthAnchor.constraint(equalTo: glassHeader.heightAnchor),
+            logo.heightAnchor.constraint(equalTo: glassHeader.heightAnchor),
+            glassStatus.trailingAnchor.constraint(equalTo: glassHeader.trailingAnchor),
+            glassStatus.topAnchor.constraint(equalTo: glassHeader.topAnchor, constant: 6),
+            glassStatus.leadingAnchor.constraint(greaterThanOrEqualTo: logo.trailingAnchor, constant: 12)
+        ])
+        glassHeaderClearance = layout.topAnchor.constraint(greaterThanOrEqualTo: glassHeader.bottomAnchor, constant: 5)
+        glassTrackHeight = trackDisplay.heightAnchor.constraint(greaterThanOrEqualToConstant: 43)
         let controlWidth = max(controls.fittingSize.width, options.fittingSize.width) + 44
         nativePlayerSize = NSSize(width: max(size.width, controlWidth), height: size.height)
         nativePlayerLayout = layout
@@ -1220,6 +1260,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panels.setBackground(palette.panel.appKit, for: .equalizer)
         panels.setBackground(palette.panel.appKit, for: .playlist)
         title.textColor = palette.foreground.appKit
+        glassHeader.isHidden = !glass
+        glassHeaderClearance?.isActive = glass
+        glassTrackHeight?.isActive = glass
+        status.isHidden = glass
         let lcd = palette.displayBackground?.appKit
         title.font = if glass {
             NSFont(name: "Menlo-Bold", size: 20) ?? .monospacedSystemFont(ofSize: 20, weight: .semibold)
@@ -1331,8 +1375,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let playing = state.phase == .playing
         title.stringValue = state.active.map { trackMetadata.playerTitle(for: $0) ?? "—" } ?? localized("noTrack")
         title.toolTip = state.active == nil ? nil : title.stringValue
-        status.stringValue = localized(state.failure?.rawValue ?? sessionWarning ?? state.phase.rawValue)
-        status.textColor = state.failure != nil ? .systemRed : (playing ? palette.playing.appKit : palette.accent.appKit)
+        let statusLabel = themeID == "glass" ? glassStatus : status
+        statusLabel.stringValue = localized(state.failure?.rawValue ?? sessionWarning ?? state.phase.rawValue)
+        statusLabel.textColor = state.failure != nil ? .systemRed : (playing ? palette.playing.appKit : palette.accent.appKit)
         let playLabel = localized(playing ? "pause" : "play")
         play.title = themeID == "glass" ? "" : playLabel
         play.setAccessibilityLabel(playLabel)

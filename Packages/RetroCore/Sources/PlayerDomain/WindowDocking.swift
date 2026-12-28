@@ -90,6 +90,16 @@ public struct WindowDocking {
         return result
     }
 
+    public func movedFrames(from originals: [Panel: CGRect], by offset: CGPoint) -> [Panel: CGRect] {
+        let sizes = originals.mapValues(\.size)
+        var result: [Panel: CGRect] = [:]
+        for (root, original) in originals where parent(of: root) == nil {
+            let anchor = CGPoint(x: original.minX + offset.x, y: original.maxY + offset.y)
+            result.merge(frames(from: root, sizes: sizes, topLeft: anchor)) { current, _ in current }
+        }
+        return result
+    }
+
     public func closestSnap(for panel: Panel, frame: CGRect, visible: [Panel: CGRect], alignEdges: Bool = false,
                             accepts: (Attachment) -> Bool = { _ in true }) -> Snap? {
         guard panel != .player else { return nil }
