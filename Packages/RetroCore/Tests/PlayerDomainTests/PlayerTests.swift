@@ -206,6 +206,29 @@ private func entry(_ name: String = "track") -> QueueEntry {
 }
 
 @MainActor
+@Test func switchingOutputRestoresPositionAndPlaybackIntent() {
+    let backend = FakeBackend()
+    let controller = PlayerController(backend: backend)
+    let selected = entry()
+    controller.perform {
+        $0.append([selected])
+        return $0.open(selected.id, autoplay: true)
+    }
+    backend.onEvent?(.loaded(controller.state.generation, 60))
+    backend.position = 22
+    controller.switchOutput { backend.position = 0 }
+    let loadTicket = controller.state.generation
+    backend.onEvent?(.loaded(loadTicket, 60))
+    let seekTicket = controller.state.generation
+    #expect(backend.effects.last == .seek(22, seekTicket))
+    backend.onEvent?(.sought(seekTicket, 22))
+    #expect(controller.state.phase == .playing)
+    #expect(controller.state.position == 22)
+    #expect(backend.effects.last == .play)
+    #expect(controller.state.entries.map(\.id) == [selected.id])
+}
+
+@MainActor
 private final class FakeBackend: PlaybackBackend {
     var position: TimeInterval = 0
     var onEvent: ((Player.Event) -> Void)?
@@ -358,4 +381,91 @@ private final class FakeBackend: PlaybackBackend {
     #expect(player.nextAutomaticEntry?.id == next.id)
     _ = player.stop()
     #expect(player.nextAutomaticEntry == nil)
+}
+
+@Test(arguments: [true, false])
+func repeatAlbumUsesAlbumArtistAndWrapsAcrossNonAdjacentCueTracks(hasAlbumArtist: Bool) {
+    let compilation = URL(fileURLWithPath: "/fixtures/compilation.flac")
+    let albumArtist = hasAlbumArtist ? "Various Artists" : nil
+    let first = QueueEntry(url: compilation, cueTrack: CueTrack(index: 1, startFrame: 0, endFrame: 750,
+                           performer: "First Guest", album: "Collection", albumPerformer: albumArtist))
+    let secondFile = hasAlbumArtist ? URL(fileURLWithPath: "/fixtures/compilation-disc-2.flac") : compilation
+    let second = QueueEntry(url: secondFile, cueTrack: CueTrack(index: 2, startFrame: 750, endFrame: nil,
+                            performer: "Second Guest", album: "Collection", albumPerformer: albumArtist))
+    let unrelated = entry("other-collection")
+    var player = Player()
+    player.append([first, unrelated, second])
+    player.setPlaybackTags([unrelated.url: PlaybackTags(artist: "Another Artist", album: "Collection")])
+    player.repeatMode = .album
+    _ = player.open(first.id, autoplay: true)
+    _ = player.receive(.loaded(player.generation, 10))
+    #expect(player.nextAutomaticEntry?.id == second.id)
+    _ = player.receive(.ended(player.generation))
+    _ = player.receive(.loaded(player.generation, 10))
+    #expect(player.nextAutomaticEntry?.id == first.id)
+}
+
+@Test func repeatArtistUsesMetadataForNextAndPrevious() {
+    let tracks = ["first-album", "unrelated", "second-album"].map { entry($0) }
+    var player = Player()
+    player.append(tracks)
+    player.setPlaybackTags([
+        tracks[0].url: PlaybackTags(artist: "  Björk ", album: "Debut"),
+        tracks[1].url: PlaybackTags(artist: "Different"),
+        tracks[2].url: PlaybackTags(artist: "BJORK", album: "Post")
+    ])
+    player.repeatMode = .artist
+    _ = player.open(tracks[0].id, autoplay: true)
+    _ = player.next()
+    #expect(player.active?.id == tracks[2].id)
+    _ = player.previous()
+    #expect(player.active?.id == tracks[0].id)
+    _ = player.next()
+    _ = player.next()
+    #expect(player.active?.id == tracks[0].id)
+}
+
+@Test func scopedShuffleVisitsOnlyMatchesAndStopsUnlessRepeatIsEnabled() throws {
+    let tracks = (0..<4).map { entry("scope-\($0)") }
+    for mode in [Player.ShuffleMode.artist, .album, .genre] {
+        var player = Player(shuffleSeed: 4)
+        player.append(tracks)
+        player.setPlaybackTags([
+            tracks[0].url: PlaybackTags(artist: "Artist", album: "Album", genre: "Jazz"),
+            tracks[1].url: PlaybackTags(artist: "Artist", album: "Album", genre: "JAZZ; Rock"),
+            tracks[2].url: PlaybackTags(artist: "Other", album: "Album", genre: "Rock"),
+            tracks[3].url: PlaybackTags(artist: "Other", album: "Other", genre: "Ambient")
+        ])
+        _ = player.open(tracks[0].id, autoplay: true)
+        player.setShuffleMode(mode)
+        _ = player.receive(.loaded(player.generation, 10))
+        #expect(player.nextAutomaticEntry?.id == tracks[1].id)
+        _ = player.receive(.ended(player.generation))
+        _ = player.receive(.loaded(player.generation, 10))
+        #expect(player.nextAutomaticEntry == nil)
+        player.repeatMode = .all
+        // Adding repeat does not re-anchor the shuffle genre to a multi-genre successor.
+        #expect(player.nextAutomaticEntry?.id == tracks[0].id)
+    }
+}
+
+@Test func scopedModesIntersectAndLateTagsUpdateGaplessPrediction() {
+    let tracks = (0..<4).map { entry("combined-\($0)") }
+    var player = Player(shuffleSeed: 8)
+    player.append(tracks)
+    _ = player.open(tracks[0].id, autoplay: true)
+    _ = player.receive(.loaded(player.generation, 10))
+    player.repeatMode = .artist
+    player.setShuffleMode(.genre)
+    #expect(player.nextAutomaticEntry?.id == tracks[0].id)
+    player.setPlaybackTags([
+        tracks[0].url: PlaybackTags(artist: "A", genre: "Jazz"),
+        tracks[1].url: PlaybackTags(artist: "B", genre: "Jazz"),
+        tracks[2].url: PlaybackTags(artist: "A", genre: "Pop"),
+        tracks[3].url: PlaybackTags(artist: "A", genre: "Jazz")
+    ])
+    #expect(player.nextAutomaticEntry?.id == tracks[3].id)
+    _ = player.receive(.ended(player.generation))
+    #expect(player.active?.id == tracks[3].id)
+    #expect(player.entries.map(\.id) == tracks.map(\.id))
 }

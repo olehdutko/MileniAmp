@@ -116,3 +116,18 @@ private func temporaryDirectory() throws -> URL {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     return folder
 }
+
+@Test func shuffleModeRestoresLegacyFlagAndRoundTripsScopedModes() throws {
+    var snapshot = SavedSession()
+    snapshot.shuffle = true
+    let legacy = try JSONDecoder().decode(SavedSession.self, from: JSONEncoder().encode(snapshot))
+    #expect(legacy.shuffleMode == nil)
+    #expect(legacy.restoredShuffleMode == .all)
+    #expect(SavedSession().restoredShuffleMode == .off)
+
+    snapshot.shuffleMode = .genre
+    snapshot.repeatMode = .artist
+    let current = try JSONDecoder().decode(SavedSession.self, from: JSONEncoder().encode(snapshot))
+    #expect(current.restoredShuffleMode == .genre)
+    #expect(current.repeatMode == .artist)
+}

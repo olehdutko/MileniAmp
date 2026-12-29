@@ -5,15 +5,17 @@ public struct CueTrack: Codable, Equatable, Sendable {
     public let startFrame: Int64
     public let endFrame: Int64?
     public let performer: String?
+    public let albumPerformer: String?
     public let album: String?
     public let genre: String?
 
     public init(index: Int, startFrame: Int64, endFrame: Int64?, performer: String? = nil, album: String? = nil,
-                genre: String? = nil) {
+                genre: String? = nil, albumPerformer: String? = nil) {
         self.index = index
         self.startFrame = startFrame
         self.endFrame = endFrame
         self.performer = performer
+        self.albumPerformer = albumPerformer
         self.album = album
         self.genre = genre
     }
@@ -107,7 +109,7 @@ enum CueSheet {
             let next = tracks.indices.contains(offset + 1) ? tracks[offset + 1] : nil
             let cue = CueTrack(index: track.number, startFrame: start,
                                endFrame: next?.file == track.file ? next?.start : nil,
-                               performer: track.performer ?? performer, album: album, genre: genre)
+                               performer: track.performer ?? performer, album: album, genre: genre, albumPerformer: performer)
             let path = files[track.file]
             let sibling = PlaylistFile.resolve(path, from: source).flatMap { candidate in
                 candidate.deletingLastPathComponent().path == directory.path ? candidate : nil

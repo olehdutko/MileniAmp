@@ -239,6 +239,7 @@ final class TrackMetadataIndex {
     private var sources: [URL: Source] = [:]
     private var orderedURLs: [URL] = []
     private var loaded: [URL: TrackMetadata] = [:]
+    private(set) var playbackTags: [URL: PlaybackTags] = [:]
     private var reading: Task<Void, Never>?
     var onChange: (() -> Void)?
 
@@ -300,7 +301,10 @@ final class TrackMetadataIndex {
         }
         guard next != sources || order != orderedURLs else { return }
         let invalidated = Set(loaded.keys.filter { next[$0] == nil || next[$0] != sources[$0] })
-        for url in invalidated { loaded.removeValue(forKey: url) }
+        for url in invalidated {
+            loaded.removeValue(forKey: url)
+            playbackTags.removeValue(forKey: url)
+        }
         sources = next
         orderedURLs = order
         if !invalidated.isEmpty { onChange?() }
@@ -325,6 +329,8 @@ final class TrackMetadataIndex {
         var updated = false
         for (source, tags) in result where sources[source.entry.url] == source {
             loaded[source.entry.url] = tags
+            playbackTags[source.entry.url] = PlaybackTags(artist: tags.artist, albumArtist: tags.details["album artist"],
+                                                           album: tags.album, genre: tags.details["genre"])
             updated = true
         }
         reading = nil

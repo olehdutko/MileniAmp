@@ -1,10 +1,38 @@
+import AVFoundation
 import Foundation
 import PlayerDomain
 
 @MainActor
 public final class LocalAudioBackend: PlaybackBackend {
-    public var position: TimeInterval { playback.position }
+    public var position: TimeInterval { googleCast?.position ?? playback.position }
     public var onEvent: ((Player.Event) -> Void)?
+
+    public private(set) var googleCast: GoogleCastOutput?
+    private var playbackVolume: Float = 1
+
+    public func setGoogleCast(_ output: GoogleCastOutput?) {
+        guard output !== googleCast else { return }
+        if let previous = googleCast {
+            previous.onEvent = nil
+            previous.disconnect()
+        }
+        googleCast = output
+        guard let output else { return }
+        releaseCurrentFile()
+        playback.setAirPlayEnabled(false)
+        output.onEvent = { [weak self] event in self?.onEvent?(event) }
+        output.apply(.volume(playbackVolume), generation: generation)
+    }
+
+    public var airPlayPlayer: AVPlayer { playback.airPlayPlayer }
+    public var airPlayEnabled: Bool { playback.airPlayEnabled }
+
+    public func setAirPlayEnabled(_ enabled: Bool) {
+        guard enabled != playback.airPlayEnabled else { return }
+        playback.setAirPlayEnabled(enabled)
+        following = nil
+        attemptedFollowingID = nil
+    }
 
     public var fileInfo: LocalPlayback.FileInfo? { playback.fileInfo }
 
@@ -77,6 +105,14 @@ public final class LocalAudioBackend: PlaybackBackend {
 
     public func apply(_ effect: Player.Effect, generation: UInt64) -> Player.Event? {
         self.generation = generation
+        if case let .volume(value) = effect {
+            playbackVolume = value
+            playback.setVolume(Double(value))
+        }
+        if let googleCast {
+            googleCast.apply(effect, generation: generation)
+            return nil
+        }
         switch effect {
         case let .load(entry, ticket):
             if let following, following.id == entry.id, playback.adoptFollowing() {
@@ -114,8 +150,7 @@ public final class LocalAudioBackend: PlaybackBackend {
             playback.pause()
         case .stop:
             releaseCurrentFile()
-        case let .volume(value):
-            playback.setVolume(Double(value))
+        case .volume: break
         case let .balance(value):
             playback.setBalance(value)
         }
@@ -123,6 +158,7 @@ public final class LocalAudioBackend: PlaybackBackend {
     }
 
     public func prepareFollowing(_ entry: QueueEntry?) {
+        guard googleCast == nil else { return }
         if let following, following.id != entry?.id || !playback.hasFollowing {
             playback.discardFollowing()
             self.following = nil

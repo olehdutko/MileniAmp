@@ -32,6 +32,12 @@ public final class PlayerController {
         apply(change(&state))
     }
 
+    public func switchOutput(_ select: () -> Void) {
+        samplePosition()
+        select()
+        apply(state.reopenForOutputChange())
+    }
+
     public func samplePosition() {
         state.updatePosition(backend.position)
     }

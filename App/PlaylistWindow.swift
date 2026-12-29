@@ -72,6 +72,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     }
 
     private var importTask: Task<ImportBatch, any Error>?
+    private var pendingFinderFiles: [LocalFileAccess] = []
     private let rowType = NSPasteboard.PasteboardType("local.retroamp.playlist-entry")
 
     init(player: PlayerController, metadata: TrackMetadataIndex) {
@@ -944,26 +945,43 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         player.perform { $0.open(id, autoplay: true) }
     }
 
+    func enqueueFinderFiles(_ files: [LocalFileAccess]) {
+        pendingFinderFiles.append(contentsOf: files)
+        importPendingFinderFiles()
+    }
+
+    private func importPendingFinderFiles() {
+        guard importTask == nil, !pendingFinderFiles.isEmpty else { return }
+        let files = pendingFinderFiles
+        pendingFinderFiles.removeAll()
+        importFiles(files, opening: nil)
+    }
+
     func importFiles(_ urls: [URL], opening autoplay: Bool? = nil) {
-        let cues = urls.filter { $0.pathExtension.lowercased() == "cue" }
-        let failure = !cues.isEmpty && cues.count == urls.count ? "playlist.readError" : "importError"
+        guard importTask == nil else { return }
+        importFiles(urls.map(LocalFileAccess.init(selectedURL:)), opening: autoplay)
+    }
+
+    private func importFiles(_ files: [LocalFileAccess], opening autoplay: Bool?) {
+        let allCues = !files.isEmpty && files.allSatisfy { $0.url.pathExtension.lowercased() == "cue" }
+        let failure = allCues ? "playlist.readError" : "importError"
         runImport(failure: failure, empty: "noAudioFiles", opening: autoplay) {
             var batch = ImportBatch(entries: [])
-            for url in urls {
+            for access in files {
                 try Task.checkCancellation()
-                if url.pathExtension.lowercased() == "cue" {
-                    let cue = try Self.readPlaylistFile(url, format: .cue, legacy: nil)
-                    batch.entries.append(contentsOf: cue.entries)
-                    batch.skipped += cue.skipped
-                } else {
-                    let access = LocalFileAccess(selectedURL: url)
-                    let entries = try withExtendedLifetime(access) {
-                        try Self.audioFiles(in: [access.url]).map { file in
+                try withExtendedLifetime(access) {
+                    let url = access.url
+                    if url.pathExtension.lowercased() == "cue" {
+                        let cue = try Self.readPlaylistFile(url, format: .cue, legacy: nil)
+                        batch.entries.append(contentsOf: cue.entries)
+                        batch.skipped += cue.skipped
+                    } else {
+                        let entries = try Self.audioFiles(in: [url]).map { file in
                             try Task.checkCancellation()
                             return selectedAudioFile(file)
                         }
+                        batch.entries.append(contentsOf: entries)
                     }
-                    batch.entries.append(contentsOf: entries)
                 }
             }
             return batch
@@ -981,6 +999,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             guard let self else { return }
             self.importTask = nil
             self.updateButtons()
+            defer { self.importPendingFinderFiles() }
             guard !task.isCancelled else { return }
             switch result {
             case let .success(batch):

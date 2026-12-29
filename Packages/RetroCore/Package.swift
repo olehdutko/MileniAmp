@@ -10,10 +10,13 @@ let package = Package(
         .library(name: "ThemeKit", targets: ["ThemeKit"]),
         .library(name: "StorageKit", targets: ["StorageKit"])
     ],
-    dependencies: [.package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20")],
+    dependencies: [
+        .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20"),
+        .package(url: "https://github.com/CreatureSurvive/SwiftCast.git", exact: "1.0.1")
+    ],
     targets: [
         .target(name: "AudioMeter"),
-        .target(name: "AudioKit", dependencies: ["PlayerDomain", "AudioMeter"]),
+        .target(name: "AudioKit", dependencies: ["PlayerDomain", "AudioMeter", "SwiftCast"]),
         .target(name: "PlayerDomain"),
         .target(name: "ThemeKit", dependencies: [.product(name: "ZIPFoundation", package: "ZIPFoundation")]),
         .target(name: "StorageKit", dependencies: ["AudioKit", "PlayerDomain"]),

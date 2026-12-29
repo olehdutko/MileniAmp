@@ -28,6 +28,7 @@ import Testing
     #expect(entries.map { $0.url?.path } == ["/music/Disc 1.flac", "/music/Disc 1.flac", "/music/Disc 2.wav"])
     #expect(entries.map { $0.cueTrack?.startFrame } == [0, 5425, 0])
     #expect(entries.map { $0.cueTrack?.endFrame } == [5425, nil, nil])
+    #expect(entries.allSatisfy { $0.cueTrack?.albumPerformer == "Artist" })
     #expect(entries.map { $0.cueTrack?.performer } == ["Artist", "Guest", "Artist"])
     #expect(entries.map { $0.cueTrack?.album } == ["Album", "Album", "Album"])
 }

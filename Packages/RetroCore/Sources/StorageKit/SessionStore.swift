@@ -12,6 +12,7 @@ public struct SavedSession: Codable, Equatable, Sendable {
     public var balance: Float = 0
     public var repeatMode = Player.RepeatMode.off
     public var shuffle = false
+    public var shuffleMode: Player.ShuffleMode?
     public var equalizer = EqualizerSettings.flat
     public var equalizerEnabled = false
     public var automaticGenreEQ: Bool?
@@ -49,6 +50,10 @@ public struct SavedSession: Codable, Equatable, Sendable {
     }
 
     public init() {}
+
+    public var restoredShuffleMode: Player.ShuffleMode {
+        shuffleMode ?? (shuffle ? .all : .off)
+    }
 
     public var restoredQueue: [QueueEntry] {
         queue.map { saved in

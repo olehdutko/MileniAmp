@@ -60,6 +60,29 @@ final class RetroAmpUITests: XCTestCase {
         }
     }
 
+    func testCastingPanelOffersAirPlayAndGoogleCast() throws {
+        let directory = try makeSessionDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let app = launch(directory: directory, language: "en")
+        defer { app.terminate() }
+        app.activate()
+        let cast = app.buttons["player.airPlay"]
+        XCTAssertTrue(cast.waitForExistence(timeout: 5))
+        XCTAssertTrue(cast.isHittable)
+        cast.click()
+        XCTAssertTrue(app.staticTexts["Choose an AirPlay device"].waitForExistence(timeout: 5))
+        let castHeading = app.staticTexts["Google Cast"]
+        let airPlayNote = app.staticTexts["player.airPlay.note"]
+        let devices = app.popUpButtons["player.cast.devices"]
+        XCTAssertTrue(castHeading.exists)
+        XCTAssertTrue(airPlayNote.exists)
+        XCTAssertTrue(devices.exists)
+        XCTAssertEqual(airPlayNote.frame.minX, castHeading.frame.minX, accuracy: 1)
+        XCTAssertEqual(devices.frame.minX, castHeading.frame.minX, accuracy: 1)
+        devices.click()
+        XCTAssertTrue(app.menuItems["Find Cast devices…"].waitForExistence(timeout: 5))
+    }
+
     func testMiniPlayerHidesTheFullPlayerAndRestoresOpenPanels() throws {
         let directory = try makeSessionDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

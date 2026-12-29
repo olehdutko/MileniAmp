@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import AudioKit
 import PlayerDomain
 import StorageKit
@@ -63,7 +64,7 @@ extension ThemeColor {
 
 @main
 @MainActor
-final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, AVRoutePickerViewDelegate, NSPopoverDelegate {
     private let backend = LocalAudioBackend()
     private let panels = PanelWindows()
     private var palette = ThemePalette.glass
@@ -129,6 +130,14 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let previous = GlassTransportButton()
     private let next = GlassTransportButton()
     private let balance = GlassSlider(minValue: -1, fillFromCenter: true)
+    private let airPlayButton = GlassTransportButton()
+    private let airPlayPopover = NSPopover()
+    private weak var localPlaybackButton: NSButton?
+    private weak var castDevicesButton: NSPopUpButton?
+    private weak var castStatus: NSTextField?
+    private var castDiscoveryTask: Task<Void, Never>?
+    private var castConnectionTask: Task<Void, Never>?
+    private var castDevices: [GoogleCastOutput.Device] = []
     private let shuffle = NSButton()
     private let repeatMode = NSPopUpButton()
     private var playerGlassRows: [GlassNativeRow] = []
@@ -179,10 +188,14 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             MainActor.assumeIsolated { self?.backend.prepareForSleep() }
         }
         trackMetadata.onChange = { [weak self] in
-            self?.updateGenrePreset()
-            self?.refresh()
-            self?.playlist?.refreshMetadata()
-            self?.queueBrowser.refreshMetadata()
+            guard let self else { return }
+            let tags = self.trackMetadata.playbackTags
+            self.player.perform {
+                $0.setPlaybackTags(tags)
+                return []
+            }
+            self.playlist?.refreshMetadata()
+            self.queueBrowser.refreshMetadata()
         }
         trackMetadata.update(player.state.entries, active: player.state.active)
         player.onChange = { [weak self] in
@@ -205,7 +218,22 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.refresh()
             }
         }
+        NSApp.servicesProvider = self
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc(addToMileniAmp:userData:error:)
+    func addToMileniAmp(_ pasteboard: NSPasteboard, userData: String?,
+                       error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let selected = pasteboard.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true
+        ]) as? [URL] ?? []
+        guard !selected.isEmpty else {
+            error.pointee = localized("noAudioFiles") as NSString
+            return
+        }
+
+        playlistController().enqueueFinderFiles(selected.map(LocalFileAccess.init(selectedURL:)))
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -252,6 +280,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        castDiscoveryTask?.cancel()
+        castConnectionTask?.cancel()
         timer?.invalidate()
         timer = nil
         folderTimer?.invalidate()
@@ -269,6 +299,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         media?.finish()
         media = nil
         player.perform { $0.stop() }
+        backend.setGoogleCast(nil)
     }
 
     private func restoreSession() {
@@ -321,7 +352,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         player.perform {
             $0.restore(saved.restoredQueue, selected: saved.selectedEntry, lastPosition: saved.position)
             $0.repeatMode = saved.repeatMode
-            $0.setShuffle(saved.shuffle)
+            $0.setShuffleMode(saved.restoredShuffleMode)
             return $0.setVolume(saved.volume) + $0.setBalance(saved.balance)
         }
         volume.floatValue = player.state.volume
@@ -343,6 +374,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         session.inputGain = backend.inputGain
         session.repeatMode = state.repeatMode
         session.shuffle = state.shuffleEnabled
+        session.shuffleMode = state.shuffleMode
         let profile = currentOutputProfile
         session.equalizer = profile.settings
         session.equalizerEnabled = profile.enabled
@@ -412,6 +444,14 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if menuItem.action == #selector(setInputGain(_:)) {
             menuItem.state = Float(menuItem.tag) == backend.inputGain ? .on : .off
         }
+        if menuItem.action == #selector(selectShuffleMode(_:)) {
+            let mode = (menuItem.representedObject as? String).flatMap(Player.ShuffleMode.init(rawValue:))
+            menuItem.state = mode == player.state.shuffleMode ? .on : .off
+        }
+        if menuItem.action == #selector(selectRepeatMenu(_:)) {
+            let mode = (menuItem.representedObject as? String).flatMap(Player.RepeatMode.init(rawValue:))
+            menuItem.state = mode == player.state.repeatMode ? .on : .off
+        }
         return menuItem.action != #selector(togglePlayback) || !(NSApp.keyWindow?.firstResponder is NSTextView)
     }
 
@@ -462,9 +502,15 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         playbackMenu.addItem(menuItem("previous", action: #selector(previousTrack), key: "["))
         playbackMenu.addItem(menuItem("next", action: #selector(nextTrack), key: "]"))
         playbackMenu.addItem(.separator())
-        playbackMenu.addItem(menuItem("shuffle", action: #selector(toggleShuffle), key: ""))
-        playbackMenu.addItem(menuItem("repeat", action: #selector(cycleRepeat), key: ""))
+        let shuffleItem = NSMenuItem(title: localized("shuffle"), action: nil, keyEquivalent: "")
+        shuffleItem.submenu = shuffleMenu()
+        playbackMenu.addItem(shuffleItem)
+        let repeatItem = NSMenuItem(title: localized("repeat"), action: nil, keyEquivalent: "")
+        repeatItem.submenu = playbackModeMenu(key: "repeat", modes: Player.RepeatMode.allCases.map(\.rawValue),
+                                             selected: player.state.repeatMode.rawValue, action: #selector(selectRepeatMenu(_:)))
+        playbackMenu.addItem(repeatItem)
         playbackMenu.addItem(menuItem("timeMode", action: #selector(toggleTimeMode), key: ""))
+        playbackMenu.addItem(menuItem("player.airPlay.menu", action: #selector(showAirPlay(_:)), key: ""))
         playbackMenu.addItem(.separator())
         playbackMenu.addItem(menuItem("eq.autoGenre", action: #selector(toggleGenreEQ), key: ""))
         let gainItem = NSMenuItem(title: localized("eq.preamp"), action: nil, keyEquivalent: "")
@@ -665,13 +711,13 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         playerSliderWidths = [volumeWidth, balanceWidth]
         NSLayoutConstraint.activate(playerSliderWidths)
 
-        shuffle.setButtonType(.switch)
+        shuffle.setButtonType(.momentaryPushIn)
         shuffle.title = localized("shuffle")
         shuffle.setAccessibilityLabel(localized("shuffle"))
         shuffle.setAccessibilityIdentifier("player.shuffle")
-        shuffle.setAccessibilityRole(.checkBox)
+        shuffle.setAccessibilityRole(.popUpButton)
         shuffle.target = self
-        shuffle.action = #selector(toggleShuffle)
+        shuffle.action = #selector(showShuffleModes(_:))
         repeatMode.addItems(withTitles: Player.RepeatMode.allCases.map { localized("repeat." + $0.rawValue) })
         repeatMode.setAccessibilityLabel(localized("repeat"))
         repeatMode.setAccessibilityIdentifier("player.repeat")
@@ -703,11 +749,16 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         configure(playlistButton, "playlist", action: #selector(togglePlaylist), id: "player.playlist")
         let eqButton = GlassTransportButton()
         configure(eqButton, "eq.short", action: #selector(toggleEqualizer), id: "player.equalizer")
+        configure(airPlayButton, "player.airPlay", action: #selector(showAirPlay(_:)), id: "player.airPlay")
         playerButtons = [(previous, "backward.end.fill"), (play, "play.fill"), (stop, "stop.fill"),
                          (next, "forward.end.fill"), (openButton, "eject.fill"),
-                         (playlistButton, "music.note.list"), (eqButton, "slider.vertical.3")]
+                         (playlistButton, "music.note.list"), (eqButton, "slider.vertical.3"),
+                         (airPlayButton, "airplay.audio")]
 
-        let transportRows = [[previous, play, stop, next], [openButton, playlistButton, eqButton]].map { buttons in
+        let transportGroups = [[previous, play, stop, next], [openButton, playlistButton, eqButton, airPlayButton]]
+        let buttonCount = CGFloat(playerButtons.count)
+        let gapCount = buttonCount - CGFloat(transportGroups.count)
+        let transportRows = transportGroups.map { buttons in
             let stack = NSStackView(views: buttons)
             stack.spacing = 7
             stack.alignment = .centerY
@@ -718,8 +769,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             row.onScale = { [weak stack] scale in
                 let spacing = max(2, (5 * scale).rounded())
                 let widthAvailable = (PanelWindows.glassPanelSize.width - 44) * scale
-                let widthLimit = floor((widthAvailable - 5 * spacing - 8 * scale) / 7)
-                let width = (0.75 * min(2 * max(23, (36 * scale).rounded()), widthLimit)).rounded()
+                let widthLimit = floor((widthAvailable - gapCount * spacing - 16) / buttonCount)
+                let preferredWidth = (1.5 * max(23, (36 * scale).rounded())).rounded()
+                let width = min(preferredWidth, widthLimit)
                 for constraint in widths { constraint.constant = width }
                 for height in heights { height.constant = (1.5 * max(17, (27 * scale).rounded())).rounded() }
                 stack?.spacing = spacing
@@ -823,6 +875,178 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         button.setAccessibilityIdentifier(id)
     }
 
+    @objc private func showAirPlay(_ sender: Any?) {
+        let anchor: NSView
+        if let button = sender as? NSButton, button.window != nil {
+            anchor = button
+        } else if let content = activePlayerWindow?.contentView {
+            anchor = content
+        } else {
+            return
+        }
+        if airPlayPopover.isShown {
+            airPlayPopover.performClose(nil)
+            return
+        }
+        let picker = AVRoutePickerView()
+        picker.player = backend.airPlayPlayer
+        picker.delegate = self
+        picker.toolTip = localized("player.airPlay.select")
+        picker.setAccessibilityIdentifier("player.airPlay.routes")
+        picker.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        picker.heightAnchor.constraint(equalToConstant: 30).isActive = true
+
+        let label = NSTextField(labelWithString: localized("player.airPlay.select"))
+        let row = NSStackView(views: [label, picker])
+        row.alignment = .centerY
+        row.spacing = 10
+        let note = NSTextField(wrappingLabelWithString: localized("player.airPlay.note"))
+        note.setAccessibilityIdentifier("player.airPlay.note")
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.textColor = .secondaryLabelColor
+        note.preferredMaxLayoutWidth = 250
+        note.widthAnchor.constraint(equalToConstant: 250).isActive = true
+
+        let local = NSButton(title: localized("player.airPlay.local"), target: self, action: #selector(useLocalPlayback))
+        local.isEnabled = backend.airPlayEnabled || backend.googleCast != nil || castConnectionTask != nil
+        localPlaybackButton = local
+        let castLabel = NSTextField(labelWithString: "Google Cast")
+        castLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let devices = NSPopUpButton()
+        devices.setAccessibilityLabel(localized("player.cast.devices"))
+        devices.setAccessibilityIdentifier("player.cast.devices")
+        devices.target = self
+        devices.action = #selector(selectCastDevice(_:))
+        devices.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        castDevicesButton = devices
+        let castStatus = NSTextField(wrappingLabelWithString: "")
+        castStatus.font = note.font
+        castStatus.textColor = .secondaryLabelColor
+        castStatus.preferredMaxLayoutWidth = 250
+        castStatus.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        self.castStatus = castStatus
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        let stack = NSStackView(views: [row, note, separator, castLabel, devices, castStatus, local])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 9
+        let content = NSView()
+        content.addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
+        ])
+        let controller = NSViewController()
+        controller.view = content
+        airPlayPopover.contentViewController = controller
+        updateCastDevices()
+        airPlayPopover.behavior = .semitransient
+        airPlayPopover.delegate = self
+        airPlayPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+
+    nonisolated func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.castConnectionTask?.cancel()
+            self.castConnectionTask = nil
+            if self.backend.googleCast != nil {
+                self.player.switchOutput {
+                    self.backend.setGoogleCast(nil)
+                    self.backend.setAirPlayEnabled(true)
+                }
+                self.updateCastDevices()
+            } else {
+                self.backend.setAirPlayEnabled(true)
+            }
+            self.localPlaybackButton?.isEnabled = true
+        }
+    }
+
+    @objc private func useLocalPlayback() {
+        castConnectionTask?.cancel()
+        castConnectionTask = nil
+        if backend.googleCast != nil {
+            player.switchOutput { backend.setGoogleCast(nil) }
+        } else {
+            backend.setAirPlayEnabled(false)
+        }
+        airPlayPopover.performClose(nil)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        castDiscoveryTask?.cancel()
+        castDiscoveryTask = nil
+        castDevices = []
+    }
+
+    private func updateCastDevices(statusKey: String? = nil) {
+        guard let button = castDevicesButton, let menu = button.menu else { return }
+        let connected = backend.googleCast?.device
+        button.removeAllItems()
+        let title = localized(castConnectionTask != nil ? "player.cast.connecting" : "player.cast.devices")
+        button.addItem(withTitle: connected?.name ?? title)
+        button.lastItem?.isEnabled = false
+        let scan = NSMenuItem(title: localized("player.cast.scan"), action: nil, keyEquivalent: "")
+        menu.addItem(scan)
+        for device in castDevices {
+            let item = NSMenuItem(title: device.name, action: nil, keyEquivalent: "")
+            item.representedObject = device
+            menu.addItem(item)
+        }
+        button.selectItem(at: 0)
+        button.isEnabled = castConnectionTask == nil
+        if let statusKey { castStatus?.stringValue = localized(statusKey) }
+        else if connected != nil { castStatus?.stringValue = localized("player.cast.connected") }
+        else if castConnectionTask != nil { castStatus?.stringValue = localized("player.cast.connecting") }
+        else if castDiscoveryTask != nil && castDevices.isEmpty { castStatus?.stringValue = localized("player.cast.searching") }
+        else { castStatus?.stringValue = "" }
+        if let view = airPlayPopover.contentViewController?.view { airPlayPopover.contentSize = view.fittingSize }
+    }
+
+    @objc private func selectCastDevice(_ sender: NSPopUpButton) {
+        guard let device = sender.selectedItem?.representedObject as? GoogleCastOutput.Device else {
+            castDiscoveryTask?.cancel()
+            castDevices = []
+            castDiscoveryTask = Task { [weak self] in
+                for await event in GoogleCastOutput.discover() {
+                    guard let self, !Task.isCancelled else { return }
+                    switch event {
+                    case let .devices(devices):
+                        self.castDevices = devices
+                        self.updateCastDevices()
+                    case .unavailable:
+                        self.updateCastDevices(statusKey: "player.cast.network")
+                    }
+                }
+            }
+            updateCastDevices()
+            return
+        }
+        castConnectionTask = Task { [weak self] in
+            do {
+                let output = try await GoogleCastOutput.connect(to: device)
+                guard let self, !Task.isCancelled else { output.disconnect(); return }
+                self.player.switchOutput { self.backend.setGoogleCast(output) }
+                self.castConnectionTask = nil
+                self.localPlaybackButton?.isEnabled = true
+                self.updateCastDevices()
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.castConnectionTask = nil
+                self.localPlaybackButton?.isEnabled = self.backend.googleCast != nil || self.backend.airPlayEnabled
+                self.updateCastDevices(statusKey: "player.cast.failed")
+            }
+        }
+        localPlaybackButton?.isEnabled = true
+        updateCastDevices()
+    }
+
     @objc private func chooseFile() { chooseFiles(autoplay: false) }
     @objc private func chooseAndPlay() { chooseFiles(autoplay: true) }
 
@@ -870,6 +1094,40 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func changeBalance() {
         balance.showRippleDuringDrag()
         player.perform { $0.setBalance(balance.floatValue) }
+    }
+
+    private func playbackModeMenu(key: String, modes: [String], selected: String, action: Selector) -> NSMenu {
+        let menu = NSMenu(title: localized(key))
+        for mode in modes {
+            let item = NSMenuItem(title: localized(key + "." + mode), action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode
+            item.state = mode == selected ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func shuffleMenu() -> NSMenu {
+        playbackModeMenu(key: "shuffle", modes: Player.ShuffleMode.allCases.map(\.rawValue),
+                         selected: player.state.shuffleMode.rawValue, action: #selector(selectShuffleMode(_:)))
+    }
+
+    @objc private func showShuffleModes(_ sender: NSButton) {
+        shuffleMenu().popUp(positioning: nil, at: .zero, in: sender)
+    }
+
+    @objc private func selectShuffleMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = Player.ShuffleMode(rawValue: raw) else { return }
+        player.perform {
+            $0.setShuffleMode(mode)
+            return []
+        }
+    }
+
+    @objc private func selectRepeatMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = Player.RepeatMode(rawValue: raw) else { return }
+        setRepeat(mode)
     }
 
     @objc private func toggleShuffle() {
@@ -1043,23 +1301,26 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panels.layoutDefaultPanels()
             return
         }
-        let isFirstOpen = playlist == nil
-        if isFirstOpen {
-            let controller = PlaylistWindow(player: player, metadata: trackMetadata)
-            if let window = controller.window {
-                panels.register(window, as: .playlist)
-            }
-            playlist = controller
-            controller.onModernTransport = { [weak self] action in self?.performModernAction(action) }
-            applyPalette()
+        let controller = playlistController()
+        controller.showWindow(nil)
+        panels.layoutDefaultPanels()
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func playlistController() -> PlaylistWindow {
+        if let playlist { return playlist }
+        let controller = PlaylistWindow(player: player, metadata: trackMetadata)
+        if let window = controller.window {
+            panels.register(window, as: .playlist)
         }
-        playlist?.showWindow(nil)
-        if isFirstOpen, let saved = loadedSession.windows["playlist"] {
+        playlist = controller
+        controller.onModernTransport = { [weak self] action in self?.performModernAction(action) }
+        applyPalette()
+        if let saved = loadedSession.windows["playlist"] {
             panels.restoreFrame(saved.frame, for: .playlist, manuallyPlaced: saved.manuallyPlaced == true,
                                 manuallySized: saved.manuallySized == true)
         }
-        panels.layoutDefaultPanels()
-        playlist?.window?.makeKeyAndOrderFront(nil)
+        return controller
     }
 
     @objc private func toggleEqualizer() {
@@ -1542,11 +1803,11 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             switch symbol {
             case "music.note.list": button.toolTip = localized("player.tooltip.playlist")
             case "slider.vertical.3": button.toolTip = localized("player.tooltip.equalizer")
+            case "airplay.audio": button.toolTip = localized("player.airPlay.tooltip")
             default: button.toolTip = label
             }
             button.contentTintColor = glass ? palette.foreground.appKit : nil
         }
-        shuffle.setButtonType(glass ? .pushOnPushOff : .switch)
         shuffle.bezelStyle = glass ? .rounded : .automatic
         shuffle.isBordered = !glass
         shuffle.imageScaling = glass ? .scaleNone : .scaleProportionallyDown
@@ -1742,12 +2003,14 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 view.refreshPlayback(state, canSeek: seek.isEnabled)
             }
         }
-        shuffle.state = state.shuffleEnabled ? .on : .off
         if themeID == "glass" {
             let tint = (state.shuffleEnabled ? palette.accent : palette.foreground).appKit
             if shuffle.contentTintColor != tint { shuffle.contentTintColor = tint }
         }
-        shuffle.setAccessibilityValue(state.shuffleEnabled ? 1 : 0)
+        let shuffleLabel = localized("shuffle." + state.shuffleMode.rawValue)
+        let shuffleTooltip = localized("shuffle") + " — " + shuffleLabel
+        if shuffle.toolTip != shuffleTooltip { shuffle.toolTip = shuffleTooltip }
+        shuffle.setAccessibilityValue(shuffleLabel)
         let repeatIndex = Player.RepeatMode.allCases.firstIndex(of: state.repeatMode) ?? 0
         if repeatMode.indexOfSelectedItem != repeatIndex { repeatMode.selectItem(at: repeatIndex) }
         if miniPlayer?.window?.isVisible == true { miniPlayer?.refresh() }

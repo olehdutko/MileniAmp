@@ -4,76 +4,128 @@
 
 ## Українська
 
-MileniAmp — нативний аудіоплеєр для macOS. Відтворюйте свої файли, керуйте чергою й оформлюйте плеєр вбудованою темою Liquid Glass або сумісними скінами Winamp.
+MileniAmp — нативний аудіоплеєр для macOS із темою Liquid Glass, підтримкою скінів Winamp і трансляцією через AirPlay та Google Cast.
 
-### Завантаження та встановлення
+### Завантаження й перший запуск
 
-[**Завантажити MileniAmp для macOS**](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip) · [Усі релізи](https://github.com/olehdutko/MileniAmp/releases)
+[**Завантажити MileniAmp для Apple Silicon**](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip) · [Усі релізи](https://github.com/olehdutko/MileniAmp/releases)
 
-Потрібен Mac з Apple Silicon (M1 або новішим) і macOS 14 або новішою. Розпакуйте ZIP, перенесіть `MileniAmp.app` у «Програми» й відкрийте його. Збірка має локальний підпис і очікує на нотаризацію Apple. Якщо macOS блокує перший запуск, скористайтеся [інструкцією Apple](https://support.apple.com/uk-ua/102445).
+Потрібні Mac з Apple Silicon (M1 або новішим) і macOS 14 або новіша. Розпакуйте ZIP, перенесіть `MileniAmp.app` у «Програми» й відкрийте його. Збірку підписано локальним підписом. Якщо macOS обмежує перший запуск, скористайтеся інструкцією Apple. [Відкриття застосунків на Mac](https://support.apple.com/uk-ua/102445)
 
-### Керування
+Мову інтерфейсу можна змінити в меню **MileniAmp → Мова**. Українська й англійська доступні незалежно від мови macOS. Після підтвердження плеєр перезапуститься та відновить чергу.
 
-Мову інтерфейсу можна вибрати в меню **MileniAmp → Мова**. Після підтвердження застосунок перезапуститься і відновить чергу.
+### Відтворення
+
+- **Аудіоформати.** Перевірено MP3, FLAC, PCM WAV і AIFF, а також AAC та ALAC у M4A. Сумісність залежить від кодека й параметрів файлу.
+- **Керування.** Відтворення, пауза, стоп, попередній і наступний треки, перемотування, гучність і стереобаланс. Натисніть на час, щоб перемкнутися між часом від початку й залишком. Доступні системні медіаклавіші та керування з «Зараз грає».
+- **Повтор і перемішування.** Повторюйте трек, альбом, виконавця або весь плейлист. Перемішуйте весь плейлист або треки поточного виконавця, альбому чи жанру. Якщо обидва режими обмежують групу, відтворюються треки зі спільної частини цих груп.
+- **Без пауз між сумісними треками.** Під час локального відтворення MileniAmp може заздалегідь підготувати наступний сумісний трек. Після перезапуску натисніть **Відтворити**, щоб продовжити з попередньої позиції.
+
+### Плейлисти та музична бібліотека
+
+- **Черга.** Додавайте файли й папки, перетягуйте треки для зміни порядку, прибирайте вибрані записи та очищайте чергу. Пошук знаходить треки за назвою, виконавцем або альбомом.
+- **Finder.** Виберіть аудіофайли, CUE або папки, натисніть правою кнопкою та виберіть **Служби → Додати в Мілені Амп**. Плеєр додає їх у кінець черги й продовжує поточний трек. Також можна відкривати аудіофайли через **Відкрити за допомогою**.
+- **Файли плейлистів.** Імпортуйте M3U, M3U8, PLS та CUE, експортуйте M3U8 або PLS. CUE розділяє аудіофайл на окремі треки. Зберігайте аркуш і файли, на які він посилається, в одній папці. Для переміщеного або недоступного запису можна вказати новий шлях через меню **Плейлісти**.
+- **Метадані.** Виконавець, альбом і назва треку мають різні кольори в одному рядку. Фон допомагає розрізнити групи альбомів у Liquid Glass. За відсутності назви треку використовується назва файлу. Наведіть курсор на рядок на 8 секунд, щоб побачити доступні метадані.
+- **Автоплейлисти з папок.** Додавайте папки через **Файл → Автоплейлисти з папок**. Можна відкрити список конкретної папки, оновити його й прибрати папку з відстеження.
+
+### Еквалайзер і візуалізація
+
+- **Десять смуг EQ.** Використовуйте вбудовані пресети або зберігайте й видаляйте власні. Налаштування EQ можна зберігати для різних аудіовиходів. Індикатор піка допомагає контролювати рівень сигналу.
+- **Жанрові пресети.** Увімкніть EQ і автоматичний режим у меню **Відтворення**, щоб плеєр підбирав пресет за жанром із тегів або CUE. Для невідомого жанру використовуються налаштування аудіовиходу.
+- **Preamp і візуалізатор.** Регулюйте вхідне підсилення окремо від гучності та жанрових пресетів. У меню **Вигляд** можна вибрати спектр, осцилограму або вимкнути візуалізацію.
+
+### Трансляція
+
+Відкрийте панель **Трансляція** праворуч від EQ або через меню **Відтворення**.
+
+| Режим | Як підключитися |
+| --- | --- |
+| AirPlay | У панелі натисніть кнопку AirPlay й виберіть сумісний пристрій. |
+| Google Cast | У розділі **Google Cast** виберіть **Знайти пристрої Cast…**, дозвольте доступ до локальної мережі та виберіть приймач. Mac і приймач мають бути в одній мережі IPv4. Перевірено XGIMI через AirScreen та Google Nest Audio. |
+
+Керуйте чергою, перемотуванням і гучністю потоку Cast у MileniAmp. Через цю ж панель можна перейти до локального відтворення. Для EQ, підсилення й балансу використовуйте локальний режим. Трансляція використовує вибрані вами локальні файли.
+
+### Вікна, мініплеєр і скіни
+
+- **Панелі.** Головний плеєр, плейлист і EQ можна показувати окремо. У Liquid Glass підсуньте панелі одна до одної, щоб з’єднати їх. Діагональне перетягування нижнього правого кута найнижчої панелі масштабує весь комплект. Права й нижня межі плейлиста змінюють його ширину й висоту.
+- **Мініплеєр.** Відображається поверх звичайних вікон і показує виконавця, альбом, трек, смугу часу, керування й компактний спектр. Подвійний клік по фону повертає повний плеєр.
+- **Скіни.** Liquid Glass та інші вбудовані теми доступні в меню **Вигляд**. Щоб імпортувати локальний скін, відкрийте **Вигляд → Керувати скінами… → Додати скіни…**, виберіть `.wsz`, `.wal` або `.zip` і натисніть **Застосувати**. MileniAmp підтримує графіку сумісних скінів Classic і статичні макети Modern. Сумісність Modern залежить від макета. Сценарії MAKI та динамічні макети наразі не підтримуються. [Зразок Classic-скіна Skin the Library](Skins/README.md)
+
+### Швидкі клавіші
 
 | Клавіші | Дія |
 | --- | --- |
-| ⌘O | Відкрити аудіофайл |
-| ⇧⌘O | Відкрити файл і почати відтворення |
-| Пробіл | Відтворити або призупинити |
-| ⌘L | Показати або приховати плейлист |
-| ⌘F | Знайти трек у черзі за назвою, виконавцем або альбомом |
-| ⌘E | Показати або приховати еквалайзер |
-| ⇧⌘M | Перемкнути повний плеєр і мініплеєр |
+| ⌘O / ⇧⌘O | Відкрити файл / відкрити файл і почати відтворення |
+| Пробіл / ⌘. | Відтворити або призупинити / зупинити |
+| ⌘[ / ⌘] | Попередній / наступний трек |
+| ⌘L / ⌘E | Показати або приховати плейлист / EQ |
+| ⌘F | Знайти трек у черзі |
+| ⇧⌘M | Перемкнути мініплеєр |
 | ⇧⌘T | Відкрити керування скінами |
 
-- **Плейлист.** Додавайте файли й папки, перетягуйте треки для зміни порядку та імпортуйте M3U, M3U8, PLS або CUE. CUE ділить один чи кілька аудіофайлів на окремі треки за індексами аркуша. Зберігайте CUE й аудіофайли, на які він посилається, в одній папці. Експорт доступний у M3U8 і PLS. Виконавець, альбом і назва треку мають різні відтінки в одному рядку. Наведіть курсор на рядок на 8 секунд, щоб переглянути доступні метадані.
-- **Відтворення.** Є перемішування, повтор, десятисмуговий еквалайзер із пресетами й профілями для аудіовиходів, а також перехід без паузи між сумісними треками. Після перезапуску натисніть **Відтворити**, щоб продовжити з попередньої позиції.
-- **Жанровий EQ.** Увімкніть еквалайзер, щоб застосовувати пресети за жанром із тегів альбому або CUE. Невідомий жанр використовує налаштування аудіовиходу. Ручний вибір пресету вимикає автоматичний режим. Його можна повернути через меню **Відтворення**. Регулятор **Preamp** працює окремо від гучності та пресетів.
-- **Папки та вікна.** Через **Файл → Автоплейлисти з папок** можна відкрити плейлист, що оновлюється зі вмістом вибраної папки. У Liquid Glass підсуньте панель до краю сусідньої, щоб з’єднати їх. Нижній правий кут найнижчої панелі змінює спільний масштаб, права й нижня межі плейлиста змінюють його розміри. Мініплеєр залишається поверх звичайних вікон. Подвійний клік по його фону повертає повний плеєр.
-
-Перевірені приклади аудіоформатів: MP3, FLAC, WAV і AIFF з PCM, AAC та ALAC у контейнері M4A. Сумісність залежить від кодека й параметрів файлу.
-
-### Скіни
-
-Liquid Glass вбудовано. Для імпорту відкрийте **Вигляд → Керувати скінами… → Додати скіни…**, виберіть архів `.wsz`, `.wal` або `.zip` і натисніть **Застосувати**. MileniAmp показує графіку сумісних Classic-скінів і статичних макетів Modern. Динамічні макети та сценарії MAKI наразі не підтримуються. Спробуйте [класичний скін Skin the Library](Skins/README.md).
-
-У меню **MileniAmp → Про MileniAmp** є номер збірки, ручна перевірка релізів GitHub і посилання на гуманітарний фонд Stand by Ukraine. MileniAmp відтворює вибрані вами файли й не збирає телеметрію. Код поширюється за [ліцензією MIT](LICENSE). [Повідомлення про сторонні компоненти](THIRD_PARTY_NOTICES.md).
+У меню **MileniAmp → Про MileniAmp** є версія, номер збірки, ручна перевірка оновлень на GitHub і посилання на Stand by Ukraine. Черга, позиція й параметри зберігаються на Mac. MileniAmp не збирає телеметрію. [Ліцензія MIT](LICENSE) · [Сторонні компоненти](THIRD_PARTY_NOTICES.md)
 
 ## English
 
-MileniAmp is a native macOS audio player. Play your own files, manage the queue, and personalize the player with the built-in Liquid Glass theme or compatible Winamp skins.
+MileniAmp is a native macOS audio player with a Liquid Glass theme, Winamp skin support, and streaming over AirPlay and Google Cast.
 
-### Download and install
+### Download and first launch
 
-[**Download MileniAmp for macOS**](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip) · [All releases](https://github.com/olehdutko/MileniAmp/releases)
+[**Download MileniAmp for Apple silicon**](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip) · [All releases](https://github.com/olehdutko/MileniAmp/releases)
 
-Requires a Mac with Apple silicon (M1 or later) and macOS 14 or later. Unzip the download, move `MileniAmp.app` to Applications, and open it. The build is locally signed and awaits Apple notarization. If macOS blocks the first launch, follow [Apple’s instructions](https://support.apple.com/en-us/102445).
+Requires an Apple silicon Mac (M1 or later) and macOS 14 or later. Unzip the download, move `MileniAmp.app` to Applications, and open it. The build is ad hoc signed. If macOS restricts the first launch, follow Apple’s instructions. [Opening apps on your Mac](https://support.apple.com/en-us/102445)
 
-### Controls
+Change the interface language from **MileniAmp → Language**. Ukrainian and English are available independently of the macOS language. After confirmation, the player restarts and restores your queue.
 
-Choose the interface language from **MileniAmp → Language**. After you confirm, the app restarts and restores your queue.
+### Playback
+
+- **Audio formats.** Tested formats include MP3, FLAC, PCM WAV and AIFF, and AAC and ALAC in M4A. Compatibility depends on the codec and file settings.
+- **Playback controls.** Play, pause, stop, skip tracks, seek, adjust volume and stereo balance. Click the timer to switch between elapsed and remaining time. macOS media keys and Now Playing controls are available.
+- **Repeat and shuffle.** Repeat a track, album, artist, or the whole playlist. Shuffle the entire playlist or tracks by the current artist, album, or genre. When both modes define a group, playback stays within tracks that belong to both.
+- **Gapless playback.** During local playback, MileniAmp can prepare the next compatible track ahead of time. After restarting, press **Play** to resume from the previous position.
+
+### Playlists and music library
+
+- **Queue.** Add files and folders, drag tracks to reorder them, remove selected entries, or clear the queue. Search by track title, artist, or album.
+- **Finder.** Select audio files, CUE sheets, or folders, right-click, and choose **Services → Add to MileniAmp**. The player appends them and continues the current track. Audio files are also available through **Open With**.
+- **Playlist files.** Import M3U, M3U8, PLS, and CUE. Export M3U8 or PLS. CUE splits an audio file into tracks. Keep the sheet and its referenced files in the same folder. Use the **Playlists** menu to locate the new path of a moved or unavailable file.
+- **Metadata.** The artist, album, and track title use different colors within a single row. Background shades distinguish album groups in Liquid Glass. When the title tag is missing, the player uses the filename. Hover over a row for 8 seconds to see available metadata.
+- **Folder playlists.** Add folders through **File → Folder Playlists**. Open a folder’s playlist, refresh it, or remove the folder from the watch list.
+
+### Equalizer and visualization
+
+- **Ten-band EQ.** Use built-in presets, or save and delete your own. EQ settings can be stored per audio output. A peak meter helps you monitor signal level.
+- **Genre presets.** Enable EQ and automatic EQ in the **Playback** menu to select a preset from the audio tags or CUE genre. Unknown genres use the output profile.
+- **Preamp and visualizer.** Adjust input gain independently of volume and genre presets. Use the **View** menu to select a spectrum, a waveform, or no visualization.
+
+### Casting
+
+Open the **Cast** panel to the right of EQ or from the **Playback** menu.
+
+| Mode | How to connect |
+| --- | --- |
+| AirPlay | Click the AirPlay button in the panel and select a compatible device. |
+| Google Cast | Under **Google Cast**, choose **Find Cast devices…**, allow Local Network access, and select a receiver. The Mac and receiver must be on the same IPv4 network. Tested with XGIMI via AirScreen and Google Nest Audio. |
+
+Manage the queue, seek, and adjust Cast stream volume in MileniAmp. Use the same panel to switch back to local playback. EQ, gain, and stereo balance are available in local playback mode. Casting streams the local files you select.
+
+### Windows, mini player, and skins
+
+- **Panels.** Show the main player, playlist, and EQ separately. In Liquid Glass, bring panels together to dock them. Drag the bottom-right corner of the lowest panel diagonally to scale the group. Drag the playlist’s right and bottom edges to resize it independently.
+- **Mini player.** Stays above regular windows and shows the artist, album, track, timeline, playback controls, and a compact spectrum. Double-click its background to return to the full player.
+- **Skins.** Liquid Glass and other built-in themes are available in the **View** menu. For local skins, choose **View → Manage Skins… → Add Skins…**, select a `.wsz`, `.wal`, or `.zip` archive, and click **Apply**. MileniAmp displays artwork from compatible Classic skins and static Modern layouts. Modern compatibility depends on the layout. MAKI scripts and dynamic layouts are currently unsupported. [Skin the Library Classic skin](Skins/README.md)
+
+### Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| ⌘O | Open an audio file |
-| ⇧⌘O | Open a file and start playback |
-| Space | Play or pause |
-| ⌘L | Show or hide the playlist |
-| ⌘F | Search the queue by track title, artist, or album |
-| ⌘E | Show or hide the equalizer |
-| ⇧⌘M | Switch between the full player and the mini player |
+| ⌘O / ⇧⌘O | Open a file / open a file and start playback |
+| Space / ⌘. | Play or pause / stop |
+| ⌘[ / ⌘] | Previous / next track |
+| ⌘L / ⌘E | Show or hide the playlist / EQ |
+| ⌘F | Search the queue |
+| ⇧⌘M | Toggle the mini player |
 | ⇧⌘T | Open the skin manager |
 
-- **Playlist.** Add files and folders, drag tracks to reorder them, and import M3U, M3U8, PLS, or CUE playlists. CUE sheets split one or more audio files into individual tracks. Keep the CUE sheet and the referenced audio files in the same folder. Export to M3U8 or PLS. The artist, album, and track title appear in different shades on a single row. Hover over a row for 8 seconds to see available metadata.
-- **Playback.** Shuffle, repeat, a ten-band equalizer with presets and output profiles, and gapless playback between compatible tracks are available. After restarting, press **Play** to resume from the previous position.
-- **Genre EQ.** Turn on the equalizer to apply presets using album tags or CUE metadata. Albums with unknown genres use the output profile. Picking a preset manually switches off automatic EQ, which you can re-enable in the **Playback** menu. **Preamp** is independent of volume and presets.
-- **Folders and windows.** Use **File → Folder Playlists** to open a playlist that follows the contents of a selected folder. In Liquid Glass, drag a panel near the edge of another to dock them together. Drag the bottom-right corner of the lowest panel to scale the group, or drag the right and bottom edges of the playlist to resize it. The mini player stays above regular windows. Double-click its background to return to the full player.
-
-Tested audio samples include MP3, FLAC, PCM WAV and AIFF, and AAC and ALAC in M4A files. Compatibility depends on the codec and file settings.
-
-### Skins
-
-Liquid Glass is built in. To import a skin, choose **View → Manage Skins… → Add Skins…**, select a `.wsz`, `.wal`, or `.zip` archive, then click **Apply**. MileniAmp displays artwork from compatible Classic skins and static Modern layouts. Dynamic layouts and MAKI scripts are currently unsupported. Try the [Skin the Library Classic skin](Skins/README.md).
-
-Choose **MileniAmp → About MileniAmp** to see the build number, check GitHub for a new release, or visit the Stand by Ukraine humanitarian foundation. MileniAmp plays the files you select and collects no telemetry. The source code is available under the [MIT license](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES.md).
+Choose **MileniAmp → About MileniAmp** to see the version and build, check for updates on GitHub, or visit Stand by Ukraine. The queue, position, and settings are stored on your Mac. MileniAmp collects no telemetry. [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

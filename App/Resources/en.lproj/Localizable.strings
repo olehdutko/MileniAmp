@@ -31,7 +31,14 @@
 "repeat" = "Repeat";
 "repeat.off" = "Repeat Off";
 "repeat.one" = "Repeat One";
-"repeat.all" = "Repeat All";
+"repeat.album" = "Repeat Album";
+"repeat.artist" = "Repeat Artist";
+"repeat.all" = "Repeat Playlist";
+"shuffle.off" = "Shuffle Off";
+"shuffle.all" = "Entire Playlist";
+"shuffle.album" = "Current Album";
+"shuffle.artist" = "Current Artist";
+"shuffle.genre" = "Current Genre";
 "timeMode" = "Toggle Elapsed / Remaining Time";
 "window" = "Window";
 "minimize" = "Minimize";
@@ -212,3 +219,18 @@
 "eq.genre.acoustic" = "Acoustic";
 "player.tooltip.playlist" = "Show or hide the playlist";
 "player.tooltip.equalizer" = "Show or hide the equalizer";
+"player.airPlay" = "Cast";
+"player.airPlay.menu" = "Cast…";
+"player.airPlay.tooltip" = "Choose AirPlay or Google Cast";
+"player.airPlay.select" = "Choose an AirPlay device";
+"player.airPlay.note" = "AirPlay mode uses the system player. EQ, gain and balance apply in local playback mode.";
+"player.airPlay.local" = "Switch to local playback";
+
+"player.cast.devices" = "Cast devices";
+"player.cast.scan" = "Find Cast devices…";
+"player.cast.searching" = "Searching the local network…";
+"player.cast.connecting" = "Connecting…";
+"player.cast.connected" = "Connected. Use MileniAmp’s playback controls.";
+"player.cast.network" = "Allow local network access in System Settings to find devices.";
+"player.cast.failed" = "Could not connect to this Cast device.";
+"castMediaUnavailable" = "Could not send this audio file to the Cast device.";

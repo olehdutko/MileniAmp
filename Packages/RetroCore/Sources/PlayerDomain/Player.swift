@@ -35,17 +35,61 @@ public struct QueueEntry: Identifiable, Codable, Sendable, Equatable {
 
 }
 
+public struct PlaybackTags: Equatable, Sendable {
+    let artist: String?
+    let albumArtist: String?
+    let album: String?
+    let genres: Set<String>
+
+    public init(artist: String? = nil, albumArtist: String? = nil, album: String? = nil, genre: String? = nil) {
+        self.artist = Self.normalize(artist)
+        self.albumArtist = Self.normalize(albumArtist)
+        self.album = Self.normalize(album)
+        genres = Self.genreTags(genre)
+    }
+
+    private static func normalize(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let normalized = value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        return normalized.isEmpty ? nil : normalized
+    }
+
+    private static func genreTags(_ value: String?) -> Set<String> {
+        Set((value ?? "").split { ";,|/".contains($0) }.compactMap { normalize(String($0)) })
+    }
+
+    private init(artist: String?, albumArtist: String?, album: String?, genres: Set<String>) {
+        self.artist = artist
+        self.albumArtist = albumArtist
+        self.album = album
+        self.genres = genres
+    }
+
+    func applying(_ cue: CueTrack?) -> Self {
+        guard let cue else { return self }
+        return Self(artist: Self.normalize(cue.performer) ?? artist,
+                    albumArtist: Self.normalize(cue.albumPerformer) ?? albumArtist,
+                    album: Self.normalize(cue.album) ?? album,
+                    genres: cue.genre.map(Self.genreTags) ?? genres)
+    }
+}
+
 public struct Player: Sendable {
     public enum Phase: String, Sendable {
         case idle, loading, ready, playing, paused, seeking, stopped, failed
     }
 
     public enum RepeatMode: String, CaseIterable, Codable, Sendable {
-        case off, one, all
+        case off, one, album, artist, all
+    }
+
+    public enum ShuffleMode: String, CaseIterable, Codable, Sendable {
+        case off, all, artist, album, genre
     }
 
     public enum Failure: String, Sendable {
-        case fileUnavailable, outputUnavailable, outputInterrupted
+        case fileUnavailable, outputUnavailable, outputInterrupted, castMediaUnavailable
     }
 
     public enum Effect: Equatable, Sendable {
@@ -71,8 +115,15 @@ public struct Player: Sendable {
     public private(set) var volume: Float = 1
     public private(set) var balance: Float = 0
     public private(set) var failure: Failure?
-    public private(set) var shuffleEnabled = false
-    public var repeatMode: RepeatMode = .off
+    public private(set) var shuffleMode: ShuffleMode = .off
+    public var shuffleEnabled: Bool { shuffleMode != .off }
+    public var repeatMode: RepeatMode = .off {
+        didSet {
+            guard oldValue != repeatMode else { return }
+            repeatAnchor = active
+            syncShuffle()
+        }
+    }
 
     public var nextAutomaticEntry: QueueEntry? {
         guard phase == .playing || phase == .paused else { return nil }
@@ -91,6 +142,10 @@ public struct Player: Sendable {
     private var detachedFollowers: [UUID]?
     private var automaticAttempts = 0
     private var shuffle: ShuffleOrder
+    private var shuffleIDs: [UUID] = []
+    private var playbackTags: [URL: PlaybackTags] = [:]
+    private var repeatAnchor: QueueEntry?
+    private var shuffleAnchor: QueueEntry?
 
     public init(shuffleSeed: UInt64? = nil) {
         shuffle = ShuffleOrder(seed: shuffleSeed ?? UInt64.random(in: .min ... .max))
@@ -137,6 +192,9 @@ public struct Player: Sendable {
         guard let index = entries.firstIndex(where: { $0.id == replacement.id }),
               active?.id != replacement.id || !isLoaded else { return }
         entries[index] = replacement
+        if repeatAnchor?.id == replacement.id { repeatAnchor = replacement }
+        if shuffleAnchor?.id == replacement.id { shuffleAnchor = replacement }
+        syncShuffle()
         if active?.id == replacement.id {
             active = replacement
             failure = nil
@@ -149,6 +207,7 @@ public struct Player: Sendable {
         let reordered = ids.compactMap { byID[$0] }
         guard reordered.count == entries.count, Set(ids).count == entries.count else { return }
         entries = reordered
+        syncShuffle()
     }
 
     public mutating func remove(_ ids: Set<UUID>) {
@@ -164,6 +223,8 @@ public struct Player: Sendable {
     public mutating func clear() -> [Effect] {
         entries.removeAll()
         active = nil
+        repeatAnchor = nil
+        shuffleAnchor = nil
         detachedFollowers = nil
         syncShuffle()
         return stop()
@@ -171,15 +232,47 @@ public struct Player: Sendable {
 
     public mutating func setShuffle(_ enabled: Bool) {
         guard enabled != shuffleEnabled else { return }
-        shuffleEnabled = enabled
-        if enabled { shuffle.reset(entries.map(\.id), current: active?.id) }
+        setShuffleMode(enabled ? .all : .off)
+    }
+
+    public mutating func setShuffleMode(_ mode: ShuffleMode) {
+        guard mode != shuffleMode else { return }
+        shuffleMode = mode
+        shuffleAnchor = active
+        syncShuffle(reset: true)
+    }
+
+    public mutating func setPlaybackTags(_ tags: [URL: PlaybackTags]) {
+        var updated = tags
+        for anchor in [repeatAnchor, shuffleAnchor].compactMap({ $0 })
+            where updated[anchor.url] == nil && !entries.contains(where: { $0.url == anchor.url }) {
+            updated[anchor.url] = playbackTags[anchor.url]
+        }
+        guard playbackTags != updated else { return }
+        playbackTags = updated
+        syncShuffle()
     }
 
     public mutating func open(_ id: UUID, autoplay: Bool) -> [Effect] {
         guard let entry = entries.first(where: { $0.id == id }) else { return [] }
+        repeatAnchor = entry
+        shuffleAnchor = entry
+        syncShuffle()
         if shuffleEnabled { shuffle.select(id) }
         automaticAttempts = 0
         return load(entry, autoplay: autoplay)
+    }
+
+    public mutating func reopenForOutputChange() -> [Effect] {
+        guard let entry = active, phase != .stopped, phase != .idle, phase != .failed else { return [] }
+        let currentPosition = restoredPosition ?? position
+        let nextPhase = phase == .loading || phase == .seeking ? resumePhase : phase
+        let followers = detachedFollowers
+        let effects = load(entry, autoplay: nextPhase == .playing)
+        restoredPosition = currentPosition
+        detachedFollowers = followers
+        if nextPhase == .paused { resumePhase = .paused }
+        return effects
     }
 
     public mutating func play() -> [Effect] {
@@ -217,7 +310,10 @@ public struct Player: Sendable {
         generation &+= 1
         if detachedFollowers != nil {
             active = nil
+            repeatAnchor = nil
+            shuffleAnchor = nil
             detachedFollowers = nil
+            syncShuffle()
         }
         position = 0
         restoredPosition = nil
@@ -264,12 +360,17 @@ public struct Player: Sendable {
         let previous: UUID?
         if shuffleEnabled {
             previous = shuffle.previous()
-        } else if let index = entries.firstIndex(where: { $0.id == active?.id }) {
-            previous = index > 0 ? entries[index - 1].id : nil
         } else {
-            previous = nil
+            let candidates = scopedEntries
+            if let index = candidates.firstIndex(where: { $0.id == active?.id }) {
+                previous = index > 0 ? candidates[index - 1].id : nil
+            } else {
+                previous = nil
+            }
         }
-        if let previous { return open(previous, autoplay: true) }
+        if let previous, let entry = entries.first(where: { $0.id == previous }) {
+            return load(entry, autoplay: true)
+        }
         if active == nil { return next() }
         return seek(0)
     }
@@ -352,13 +453,77 @@ public struct Player: Sendable {
         }
     }
 
-    private mutating func syncShuffle() {
-        if shuffleEnabled { shuffle.update(entries.map(\.id)) }
+    private enum Scope { case album, artist, genre }
+
+    private var scopedEntries: [QueueEntry] {
+        let repeatScope: Scope? = switch repeatMode {
+        case .album: .album
+        case .artist: .artist
+        default: nil
+        }
+        let shuffleScope: Scope? = switch shuffleMode {
+        case .album: .album
+        case .artist: .artist
+        case .genre: .genre
+        case .off, .all: nil
+        }
+        let filters = [
+            scopeFilter(repeatScope, anchor: repeatAnchor ?? active),
+            scopeFilter(shuffleScope, anchor: shuffleAnchor ?? active)
+        ].compactMap { $0 }
+        guard !filters.isEmpty else { return entries }
+        return entries.filter { entry in filters.allSatisfy { $0(entry) } }
+    }
+
+    private func scopeFilter(_ scope: Scope?, anchor: QueueEntry?) -> ((QueueEntry) -> Bool)? {
+        guard let scope, let anchor else { return nil }
+        let anchorTags = tags(for: anchor)
+        let anchorAlbumArtist = anchorTags.albumArtist ?? anchorTags.artist
+        let anchorFolder = anchor.url.deletingLastPathComponent().standardizedFileURL
+        return { entry in
+            if entry.id == anchor.id { return true }
+            let candidate = tags(for: entry)
+            switch scope {
+            case .album:
+                guard let album = anchorTags.album, candidate.album == album else { return false }
+                if anchor.cueTrack != nil, entry.cueTrack != nil, anchor.url == entry.url { return true }
+                let artist = candidate.albumArtist ?? candidate.artist
+                if let anchorAlbumArtist, let artist { return artist == anchorAlbumArtist }
+                return entry.url.deletingLastPathComponent().standardizedFileURL == anchorFolder
+            case .artist:
+                return anchorTags.artist.map { candidate.artist == $0 } ?? false
+            case .genre:
+                return !candidate.genres.isDisjoint(with: anchorTags.genres)
+            }
+        }
+    }
+
+    private func tags(for entry: QueueEntry) -> PlaybackTags {
+        (playbackTags[entry.url] ?? PlaybackTags()).applying(entry.cueTrack)
+    }
+
+    private mutating func syncShuffle(reset: Bool = false) {
+        guard shuffleEnabled else {
+            shuffleIDs = []
+            return
+        }
+        let ids = scopedEntries.map(\.id)
+        if reset {
+            shuffle.reset(ids, current: active?.id)
+        } else if ids != shuffleIDs {
+            shuffle.update(ids)
+        }
+        shuffleIDs = ids
     }
 
     private mutating func load(_ entry: QueueEntry, autoplay: Bool) -> [Effect] {
         generation &+= 1
         active = entry
+        if repeatAnchor == nil || shuffleAnchor == nil {
+            if repeatAnchor == nil { repeatAnchor = entry }
+            if shuffleAnchor == nil { shuffleAnchor = entry }
+            syncShuffle()
+        }
         restoredPosition = nil
         detachedFollowers = nil
         position = 0
@@ -376,18 +541,22 @@ public struct Player: Sendable {
 
     private mutating func advance(automatic: Bool, retrying: Bool = false) -> [Effect] {
         let next: QueueEntry?
+        let wrap = repeatMode == .all || repeatMode == .album || repeatMode == .artist
         if automatic, !retrying, repeatMode == .one, detachedFollowers == nil {
             next = active
         } else if shuffleEnabled {
-            let id = shuffle.next(entries.map(\.id), wrap: repeatMode == .all)
+            let id = shuffle.next(shuffleIDs, wrap: wrap)
             next = entries.first { $0.id == id }
-        } else if let detachedFollowers {
-            let upcoming = detachedFollowers.first
-            next = entries.first { $0.id == upcoming } ?? (repeatMode == .all ? entries.first : nil)
-        } else if let index = entries.firstIndex(where: { $0.id == active?.id }) {
-            next = entries.dropFirst(index + 1).first ?? (repeatMode == .all ? entries.first : nil)
         } else {
-            next = entries.first
+            let candidates = scopedEntries
+            if let detachedFollowers {
+                let byID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
+                next = detachedFollowers.lazy.compactMap { byID[$0] }.first ?? (wrap ? candidates.first : nil)
+            } else if let index = candidates.firstIndex(where: { $0.id == active?.id }) {
+                next = candidates.dropFirst(index + 1).first ?? (wrap ? candidates.first : nil)
+            } else {
+                next = candidates.first
+            }
         }
         guard let next else { return stop() }
         if automatic { automaticAttempts += 1 }

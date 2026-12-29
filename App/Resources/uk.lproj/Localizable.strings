@@ -31,7 +31,14 @@
 "repeat" = "Повтор";
 "repeat.off" = "Без повтору";
 "repeat.one" = "Повтор треку";
-"repeat.all" = "Повтор черги";
+"repeat.album" = "Повтор альбому";
+"repeat.artist" = "Повтор виконавця";
+"repeat.all" = "Повтор плейлиста";
+"shuffle.off" = "Без перемішування";
+"shuffle.all" = "Увесь плейлист";
+"shuffle.album" = "Поточний альбом";
+"shuffle.artist" = "Поточний виконавець";
+"shuffle.genre" = "Поточний жанр";
 "timeMode" = "Перемкнути минулий і залишковий час";
 "window" = "Вікно";
 "minimize" = "Згорнути";
@@ -212,3 +219,18 @@
 "eq.genre.acoustic" = "Акустика";
 "player.tooltip.playlist" = "Показати або сховати плейлист";
 "player.tooltip.equalizer" = "Показати або сховати еквалайзер";
+"player.airPlay" = "Трансляція";
+"player.airPlay.menu" = "Трансляція…";
+"player.airPlay.tooltip" = "Вибрати AirPlay або Google Cast";
+"player.airPlay.select" = "Вибрати пристрій AirPlay";
+"player.airPlay.note" = "У режимі AirPlay працює системний плеєр. EQ, підсилення й баланс діють у локальному режимі.";
+"player.airPlay.local" = "Перейти до локального відтворення";
+
+"player.cast.devices" = "Пристрої Cast";
+"player.cast.scan" = "Знайти пристрої Cast…";
+"player.cast.searching" = "Пошук у локальній мережі…";
+"player.cast.connecting" = "Підключення…";
+"player.cast.connected" = "Підключено. Керуй відтворенням у MileniAmp.";
+"player.cast.network" = "Дозволь доступ до локальної мережі в Системних параметрах.";
+"player.cast.failed" = "Не вдалося підключитися до цього пристрою Cast.";
+"castMediaUnavailable" = "Не вдалося передати цей аудіофайл на пристрій Cast.";

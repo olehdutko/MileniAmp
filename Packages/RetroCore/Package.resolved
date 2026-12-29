@@ -1,6 +1,15 @@
 {
-  "originHash" : "61591460d12e1b4f1bf15b3ee738126b9f8f6bf25b03e0d20a617300b0190338",
+  "originHash" : "5621145a2b72693ef21bbbff6f613f75f9df86058261ee9ab22c59562d7e39df",
   "pins" : [
+    {
+      "identity" : "swiftcast",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/CreatureSurvive/SwiftCast.git",
+      "state" : {
+        "revision" : "187ece21e56f26d7c9bd97d39c57a03c60d283f3",
+        "version" : "1.0.1"
+      }
+    },
     {
       "identity" : "zipfoundation",
       "kind" : "remoteSourceControl",

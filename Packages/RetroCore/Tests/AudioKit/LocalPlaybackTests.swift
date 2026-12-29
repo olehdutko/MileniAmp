@@ -1,4 +1,5 @@
 import AVFAudio
+import AVFoundation
 import Foundation
 import PlayerDomain
 import Testing
@@ -44,6 +45,54 @@ struct LocalPlaybackTests {
         #expect(abs((player.state.active?.duration ?? 0) - 0.3) < 0.001)
         #expect(player.state.phase == .playing)
         try await waitUntil { player.state.phase == .stopped }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RETROAMP_TEST_AUDIO_OUTPUT"] == "1"))
+    func airPlayPlayerUsesCueBoundsAndReturnsToLocalEngine() async throws {
+        let engine = AVAudioEngine()
+        let playback = LocalPlayback(engine: engine)
+        let backend = LocalAudioBackend(playback: playback)
+        defer { playback.unload() }
+        try playback.open(fixture("silence.wav"), cueTrack: CueTrack(index: 2, startFrame: 9, endFrame: 32))
+        playback.setVolume(0)
+        try playback.seek(to: 0.06)
+        backend.setAirPlayEnabled(true)
+        #expect(playback.position == 0.06)
+        let item = try #require(backend.airPlayPlayer.currentItem)
+        #expect(abs(item.forwardPlaybackEndTime.seconds - 32.0 / 75) < 0.001)
+        try playback.play()
+        try await waitUntil { playback.position > 0.08 }
+        playback.pause()
+        let pausedAt = playback.position
+        #expect(backend.airPlayPlayer.currentTime().seconds >= 0.20)
+        #expect(!engine.isRunning)
+        backend.setAirPlayEnabled(false)
+        #expect(backend.airPlayPlayer.currentItem == nil)
+        #expect(playback.position == pausedAt)
+        #expect(playback.state == .paused)
+        try playback.play()
+        #expect(engine.isRunning)
+        try await waitUntil { playback.state == .finished }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RETROAMP_TEST_AUDIO_OUTPUT"] == "1"))
+    func airPlayPlayerAdvancesQueueAtCueBoundary() async throws {
+        let playback = LocalPlayback()
+        let backend = LocalAudioBackend(playback: playback)
+        let player = PlayerController(backend: backend)
+        defer { player.perform { $0.stop() } }
+        let url = fixture("silence.wav")
+        let first = QueueEntry(url: url, cueTrack: CueTrack(index: 1, startFrame: 6, endFrame: 19))
+        let second = QueueEntry(url: url, cueTrack: CueTrack(index: 2, startFrame: 19, endFrame: nil))
+        backend.setAirPlayEnabled(true)
+        player.perform {
+            $0.append([first, second])
+            return $0.setVolume(0) + $0.open(first.id, autoplay: true)
+        }
+        try await waitUntil { player.state.active?.id == second.id }
+        #expect(player.state.phase == .playing)
+        try await waitUntil { player.state.phase == .stopped }
+        #expect(backend.airPlayPlayer.currentItem == nil)
     }
 
     @Test(arguments: formats)

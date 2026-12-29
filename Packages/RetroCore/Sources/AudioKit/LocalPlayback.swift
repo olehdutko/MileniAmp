@@ -1,4 +1,5 @@
 import AVFAudio
+import AVFoundation
 import AudioToolbox
 import Foundation
 import PlayerDomain
@@ -30,7 +31,13 @@ public final class LocalPlayback {
 
     public var position: TimeInterval {
         guard state == .playing else { return storedPosition }
-        storedPosition = renderPosition
+        if airPlayEnabled {
+            guard !airPlaySeeking else { return storedPosition }
+            let seconds = airPlayPlayer.currentTime().seconds - fileStartTime
+            if seconds.isFinite { storedPosition = max(storedPosition, min(duration, seconds)) }
+        } else {
+            storedPosition = renderPosition
+        }
         return storedPosition
     }
 
@@ -43,6 +50,14 @@ public final class LocalPlayback {
     }
 
     private let engine: AVAudioEngine
+    private(set) lazy var airPlayPlayer = AVPlayer()
+    private(set) var airPlayEnabled = false
+    private var airPlaySeeking = false
+    private var airPlaySeekTicket: UInt64 = 0
+    private var fileStartTime: TimeInterval {
+        guard let file else { return 0 }
+        return Double(fileStartFrame) / file.processingFormat.sampleRate
+    }
     private let node = AVAudioPlayerNode()
     private let gainStage = AVAudioUnitEQ(numberOfBands: 1)
     private let equalizer = AVAudioUnitEQ(numberOfBands: EqualizerSettings.frequencies.count)
@@ -110,12 +125,12 @@ public final class LocalPlayback {
         cancelSegment()
         engine.stop()
         describe(candidate, url: url, range: range)
-        reconnect(format)
+        if airPlayEnabled { prepareAirPlayItem() } else { reconnect(format) }
         storedPosition = 0
         state = .ready
     }
 
-    private static func playableFrames(in file: AVAudioFile, cueTrack: CueTrack?) -> Range<AVAudioFramePosition>? {
+    nonisolated static func playableFrames(in file: AVAudioFile, cueTrack: CueTrack?) -> Range<AVAudioFramePosition>? {
         let length = file.length
         let rate = file.processingFormat.sampleRate
         guard length > 0, length <= Int64(UInt32.max), rate.isFinite, rate > 0,
@@ -154,6 +169,18 @@ public final class LocalPlayback {
 
     public func play() throws {
         guard let file, state != .playing else { return }
+        if airPlayEnabled {
+            if airPlayPlayer.currentItem == nil { prepareAirPlayItem() }
+            if storedPosition >= duration { storedPosition = 0 }
+            state = .playing
+            if airPlaySeeking { return }
+            if airPlayPlayer.currentItem?.status == .failed {
+                state = .outputInterrupted
+                throw PlaybackError.outputUnavailable
+            }
+            seekAirPlay(to: storedPosition)
+            return
+        }
         if !engine.isRunning {
             reconnect(file.processingFormat)
             do {
@@ -178,7 +205,7 @@ public final class LocalPlayback {
         guard state == .playing else { return }
         storedPosition = position
         pcm?.setCapture(false)
-        node.pause()
+        if airPlayEnabled { airPlayPlayer.pause() } else { node.pause() }
         state = .paused
     }
 
@@ -186,6 +213,7 @@ public final class LocalPlayback {
         guard file != nil else { return }
         cancelSegment()
         engine.stop()
+        if airPlayEnabled { clearAirPlayItem() }
         storedPosition = 0
         state = .stopped
     }
@@ -204,6 +232,14 @@ public final class LocalPlayback {
     public func seek(to seconds: TimeInterval) throws {
         guard file != nil, seconds.isFinite else { return }
         let wasPlaying = state == .playing
+        if airPlayEnabled {
+            storedPosition = min(max(seconds, 0), duration)
+            if storedPosition == duration, wasPlaying { state = .finished }
+            if state == .finished, storedPosition < duration { state = .paused }
+            if airPlayPlayer.currentItem == nil { prepareAirPlayItem() }
+            seekAirPlay(to: storedPosition)
+            return
+        }
         cancelSegment()
         storedPosition = min(max(seconds, 0), duration)
         if storedPosition == duration {
@@ -224,6 +260,7 @@ public final class LocalPlayback {
     public func setVolume(_ volume: Double) {
         guard volume.isFinite else { return }
         trackMixer.outputVolume = Float(min(max(volume, 0), 1))
+        if airPlayEnabled { airPlayPlayer.volume = trackMixer.outputVolume }
     }
 
     func setBalance(_ value: Float) {
@@ -234,6 +271,93 @@ public final class LocalPlayback {
         eqSettings = settings
         isEQEnabled = enabled
         applyEqualizer()
+    }
+
+    func setAirPlayEnabled(_ enabled: Bool) {
+        guard enabled != airPlayEnabled else { return }
+        let wasPlaying = state == .playing
+        storedPosition = position
+        cancelSegment()
+        engine.stop()
+        airPlayEnabled = enabled
+        if enabled {
+            airPlayPlayer.volume = trackMixer.outputVolume
+            prepareAirPlayItem()
+        } else {
+            clearAirPlayItem()
+        }
+        guard wasPlaying else { return }
+        state = .paused
+        do { try play() }
+        catch {
+            state = .outputInterrupted
+            onOutputInterrupted?(storedPosition)
+        }
+    }
+
+    private func prepareAirPlayItem() {
+        clearAirPlayItem()
+        guard let url else { return }
+        let item = AVPlayerItem(url: url)
+        item.forwardPlaybackEndTime = CMTime(seconds: fileStartTime + duration, preferredTimescale: 75_000)
+        NotificationCenter.default.addObserver(self, selector: #selector(airPlayItemEnded(_:)),
+                                               name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+        NotificationCenter.default.addObserver(self, selector: #selector(airPlayItemFailed(_:)),
+                                               name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+        airPlayPlayer.replaceCurrentItem(with: item)
+    }
+
+    private func clearAirPlayItem() {
+        airPlayPlayer.pause()
+        airPlaySeekTicket &+= 1
+        airPlaySeeking = false
+        if let item = airPlayPlayer.currentItem {
+            item.cancelPendingSeeks()
+            NotificationCenter.default.removeObserver(self, name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+            NotificationCenter.default.removeObserver(self, name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+            airPlayPlayer.replaceCurrentItem(with: nil)
+        }
+    }
+
+    private func seekAirPlay(to seconds: TimeInterval) {
+        guard let item = airPlayPlayer.currentItem else { return }
+        airPlayPlayer.pause()
+        airPlaySeekTicket &+= 1
+        let ticket = airPlaySeekTicket
+        airPlaySeeking = true
+        item.cancelPendingSeeks()
+        let time = CMTime(seconds: fileStartTime + seconds, preferredTimescale: 75_000)
+        airPlayPlayer.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor in
+                guard let self, self.airPlaySeekTicket == ticket else { return }
+                self.airPlaySeeking = false
+                guard self.state == .playing else { return }
+                if finished { self.airPlayPlayer.play() }
+                else { self.interruptOutput() }
+            }
+        }
+    }
+
+    @objc nonisolated private func airPlayItemEnded(_ notification: Notification) {
+        guard let item = notification.object as? AVPlayerItem else { return }
+        let identity = ObjectIdentifier(item)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.airPlayPlayer.currentItem, ObjectIdentifier(current) == identity,
+                  self.airPlayEnabled, !self.airPlaySeeking, self.state == .playing else { return }
+            self.storedPosition = self.duration
+            self.state = .finished
+            self.onEnd?()
+        }
+    }
+
+    @objc nonisolated private func airPlayItemFailed(_ notification: Notification) {
+        guard let item = notification.object as? AVPlayerItem else { return }
+        let identity = ObjectIdentifier(item)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.airPlayPlayer.currentItem, ObjectIdentifier(current) == identity,
+                  self.airPlayEnabled else { return }
+            self.interruptOutput()
+        }
     }
 
     public func takePeak() -> Float { meter?.take() ?? 0 }
@@ -387,6 +511,7 @@ public final class LocalPlayback {
     func interruptOutput() {
         guard state == .playing || state == .paused else { return }
         let interruptedAt = position
+        if airPlayEnabled { clearAirPlayItem() }
         cancelSegment()
         engine.stop()
         state = .outputInterrupted
@@ -395,7 +520,7 @@ public final class LocalPlayback {
 
     @objc nonisolated private func engineConfigurationChanged(_ notification: Notification) {
         Task { @MainActor [weak self] in
-            guard let self, !self.engine.isRunning else { return }
+            guard let self, !self.airPlayEnabled, !self.engine.isRunning else { return }
             self.interruptOutput()
         }
     }
