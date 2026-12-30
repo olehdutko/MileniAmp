@@ -528,7 +528,7 @@ final class RetroAmpUITests: XCTestCase {
         XCTAssertFalse(app.windows["MileniAmp"].buttons["player.playPause"].isEnabled)
     }
 
-    func testThemeSelectionPersistsAndCancellingPickerKeepsItActive() throws {
+    func testRemovedBuiltinThemesFallBackToLiquidGlass() throws {
         let directory = try makeSessionDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let app = launch(directory: directory, language: "en")
@@ -538,24 +538,31 @@ final class RetroAmpUITests: XCTestCase {
         let skins = app.windows["Skins"]
         XCTAssertTrue(skins.waitForExistence(timeout: 5))
         let table = skins.tables["themes.table"]
-        let plum = table.staticTexts["Plum"]
-        let activePlum = table.staticTexts["Plum, active"]
-        XCTAssertTrue(plum.waitForExistence(timeout: 5))
-        plum.click()
-        skins.buttons["themes.apply"].click()
-        XCTAssertTrue(activePlum.exists)
-
+        let activeGlass = table.staticTexts["Liquid Glass, active"]
+        XCTAssertTrue(activeGlass.waitForExistence(timeout: 5))
+        for removed in ["Graphite", "Plum", "Retro"] {
+            XCTAssertFalse(table.staticTexts[removed].exists)
+        }
         skins.buttons["themes.import"].click()
         let cancel = app.sheets["open-panel"].buttons["CancelButton"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         cancel.click()
-        XCTAssertTrue(activePlum.exists)
+        XCTAssertTrue(activeGlass.exists)
 
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
+        let session = directory.appendingPathComponent("state-v1.json")
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: session)) as? [String: Any])
+        saved["theme"] = "plum" // A theme selected in a session from an older release.
+        try JSONSerialization.data(withJSONObject: saved).write(to: session)
+
         app.launch()
         app.typeKey("t", modifierFlags: [.command, .shift])
-        XCTAssertTrue(activePlum.waitForExistence(timeout: 5))
+        XCTAssertTrue(activeGlass.waitForExistence(timeout: 5))
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
+        let restored = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: session)) as? [String: Any])
+        XCTAssertEqual(restored["theme"] as? String, "glass")
     }
 
     func testPlaylistImportRetainsMissingEntriesAndExportsThemWithoutPlayback() throws {

@@ -51,7 +51,7 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private var hoveredTrack: UUID?
     private var hoverTask: Task<Void, Never>?
     private var metadataPopover: NSPopover?
-    private var palette = ThemePalette.graphite
+    private var palette = ThemePalette.glass
     private var glassAppearance = false
     private var usesGlassList: Bool { glassAppearance && classicView == nil && modernView == nil }
     private var footerTextWidth: CGFloat = 0

@@ -12,14 +12,16 @@ MileniAmp — нативний аудіоплеєр для macOS із темою
 
 Потрібні Mac з Apple Silicon (M1 або новішим) і macOS 14 або новіша. Розпакуйте ZIP, перенесіть `MileniAmp.app` у «Програми» й відкрийте його. Збірку підписано локальним підписом. Якщо macOS обмежує перший запуск, скористайтеся інструкцією Apple. [Відкриття застосунків на Mac](https://support.apple.com/uk-ua/102445)
 
-Мову інтерфейсу можна змінити в меню **MileniAmp → Мова**. Українська й англійська доступні незалежно від мови macOS. Після підтвердження плеєр перезапуститься та відновить чергу.
+Мову інтерфейсу можна змінити в меню **MileniAmp → Мова**. Українська й англійська доступні незалежно від мови macOS. Після підтвердження плеєр перезапуститься та відновить чергу. Під час першого запуску плеєр, еквалайзер, плейлист і секція «Зараз грає» відкриті. Надалі застосунок відновлює вибрану видимість панелей.
 
 ### Відтворення
 
+- **Відкриття.** Команди **Файл → Відкрити файл…** і **Відкрити й відтворити…** дають вибір між підготовкою треку та негайним запуском. Файли також можна відкрити з Finder або додати в чергу перетягуванням.
 - **Аудіоформати.** Перевірено MP3, FLAC, PCM WAV і AIFF, а також AAC та ALAC у M4A. Сумісність залежить від кодека й параметрів файлу.
 - **Керування.** Відтворення, пауза, стоп, попередній і наступний треки, перемотування, гучність і стереобаланс. Натисніть на час, щоб перемкнутися між часом від початку й залишком. Доступні системні медіаклавіші та керування з «Зараз грає».
 - **Повтор і перемішування.** Повторюйте трек, альбом, виконавця або весь плейлист. Перемішуйте весь плейлист або треки поточного виконавця, альбому чи жанру. Якщо обидва режими обмежують групу, відтворюються треки зі спільної частини цих груп.
 - **Без пауз між сумісними треками.** Під час локального відтворення MileniAmp може заздалегідь підготувати наступний сумісний трек. Після перезапуску натисніть **Відтворити**, щоб продовжити з попередньої позиції.
+- **Переривання.** Під час зміни аудіовиходу або переходу Mac у сон плеєр зберігає позицію та призупиняє трек; після відновлення натисніть **Відтворити**. Застарілий запуск аудіовиходу не відновлює зупинений чи вже змінений трек.
 
 ### Локальний аудіовихід
 
@@ -31,20 +33,20 @@ MileniAmp — нативний аудіоплеєр для macOS із темою
 | Частота дискретизації треку | MileniAmp перемикає частоту вибраного в macOS аудіопристрою перед відтворенням. Потрібна підтримка відповідної частоти пристроєм. |
 | Ексклюзивний PCM (Bit-perfect) | MileniAmp займає пристрій через Core Audio hog mode і передає цілочисельний PCM без програмної гучності, балансу, EQ чи ресемплінгу з боку плеєра. |
 
-Ексклюзивний режим розрахований на сумісні моно- або стереопристрої та цілочисельні PCM-файли, FLAC і ALAC. Якщо пристрій не може надати потрібний PCM-формат, плеєр повідомить про це. Безшовний перехід у цьому режимі потребує однакової частоти, кількості каналів і розрядності наступного треку, яку підтримує поточний формат виходу. Перемикання частоти ЦАПа може створити паузу. DSD і DoP не підтримуються.
+Ексклюзивний режим розрахований на сумісні моно- або стереопристрої та цілочисельні PCM-файли, FLAC і ALAC. Якщо пристрій не може надати потрібний PCM-формат, плеєр повідомить про це. Безшовний перехід у цьому режимі потребує однакової частоти, кількості каналів і розрядності наступного треку, яку підтримує поточний формат виходу. Перемикання частоти ЦАПа може створити паузу. У режимі частоти треку після зупинки повертається попередня частота пристрою. Якщо для bit-perfect немає сумісного цілочисельного PCM-виходу, плеєр повідомляє про це й не перемикається на системний мікшер без вибору користувача. DSD і DoP не підтримуються.
 
 ### Плейлисти та музична бібліотека
 
-- **Черга.** Додавайте файли й папки, перетягуйте треки для зміни порядку, прибирайте вибрані записи та очищайте чергу. Пошук знаходить треки за назвою, виконавцем або альбомом.
+- **Черга.** Додавайте файли й папки, перетягуйте треки для зміни порядку, запускайте трек подвійним кліком, виділяйте й прибирайте кілька записів або очищайте чергу. Дублікати файлів залишаються окремими записами; видалення з черги не видаляє файли з диска. Видно поточний трек, кількість записів і сумарну відому тривалість. Пошук знаходить треки за назвою, виконавцем або альбомом.
 - **Finder.** Виберіть аудіофайли, CUE або папки, натисніть правою кнопкою та виберіть **Служби → Додати в Мілені Амп**. Плеєр додає їх у кінець черги й продовжує поточний трек. Також можна відкривати аудіофайли через **Відкрити за допомогою**.
-- **Файли плейлистів.** Імпортуйте M3U, M3U8, PLS та CUE, експортуйте M3U8 або PLS. CUE розділяє аудіофайл на окремі треки. Зберігайте аркуш і файли, на які він посилається, в одній папці. Для переміщеного або недоступного запису можна вказати новий шлях через меню **Плейлісти**.
+- **Файли плейлистів.** Імпортуйте M3U, M3U8, PLS та CUE, експортуйте M3U8 або PLS. CUE розділяє аудіофайл на окремі треки. Зберігайте аркуш і файли, на які він посилається, в одній папці. Для старих M3U можна вибрати резервне кодування Windows-1251 або Windows-1252. Недоступні записи залишаються в списку з позначкою; для переміщеного файлу можна вказати новий шлях через меню **Плейлісти**. Під час імпорту плеєр повідомляє про пропущені записи.
 - **Метадані.** Виконавець, альбом і назва треку мають різні кольори в одному рядку. Фон допомагає розрізнити групи альбомів у Liquid Glass. За відсутності назви треку використовується назва файлу. Наведіть курсор на рядок на 8 секунд, щоб побачити доступні метадані.
-- **Автоплейлисти з папок.** Додавайте папки через **Файл → Автоплейлисти з папок**. Можна відкрити список конкретної папки, оновити його й прибрати папку з відстеження.
+- **Автоплейлисти з папок.** Додавайте папки через **Файл → Автоплейлисти з папок**. Список відстежуваних папок оновлюється приблизно раз на п’ять секунд; також можна відкрити список конкретної папки, оновити його вручну або прибрати папку з відстеження.
 
 ### Еквалайзер і візуалізація
 
-- **Десять смуг EQ.** Використовуйте вбудовані пресети або зберігайте й видаляйте власні. Налаштування EQ можна зберігати для різних аудіовиходів. Індикатор піка допомагає контролювати рівень сигналу.
-- **Жанрові пресети.** Увімкніть EQ і автоматичний режим у меню **Відтворення**, щоб плеєр підбирав пресет за жанром із тегів або CUE. Для невідомого жанру використовуються налаштування аудіовиходу.
+- **Десять смуг EQ.** Налаштовуйте смуги від 60 Гц до 16 кГц у межах ±12 дБ, використовуйте вбудовані жанрові пресети й «Рівний» або зберігайте та видаляйте власні. EQ можна вимкнути без втрати налаштувань; окремі профілі зберігаються для різних аудіовиходів. Індикатор піка показує рівень і перевантаження.
+- **Жанрові пресети.** Увімкніть EQ і автоматичний режим у списку пресетів або меню **Відтворення**, щоб плеєр підбирав пресет за жанром із тегів або CUE. Доступні категорії: класика, джаз, рок, метал, поп, електронна музика, хіп-хоп, регі та акустика. Жанр поточного треку має пріоритет; за відсутності відповідного жанру може використовуватися жанр іншого треку того самого альбому. Якщо відповідності немає, зберігається ручний профіль аудіовиходу. Ручний вибір пресету чи зміна смуги вимикає автоматичний режим.
 - **Preamp і візуалізатор.** Регулюйте вхідне підсилення окремо від гучності та жанрових пресетів. У меню **Вигляд** можна вибрати спектр, осцилограму або вимкнути візуалізацію.
 
 ### Трансляція
@@ -60,10 +62,17 @@ MileniAmp — нативний аудіоплеєр для macOS із темою
 
 ### Вікна, мініплеєр і скіни
 
-- **Панелі.** Головний плеєр, плейлист і EQ можна показувати окремо. У Liquid Glass підсуньте панелі одна до одної, щоб з’єднати їх. Діагональне перетягування нижнього правого кута найнижчої панелі масштабує весь комплект. Права й нижня межі плейлиста змінюють його ширину й висоту. **Вигляд → Скинути розмір плейлиста** повертає типовий розмір. Між з’єднаними панелями залишається щілина 4 pt.
-- **Зараз грає.** Секція праворуч показує локальну обкладинку (`Cover.jpg`, `Folder.jpg`, `Cover.png` або вбудовану) і текст із тегів чи сусіднього `.lrc`/`.txt`. Її можна примагнітити до панелей і пересувати разом із плеєром. Для доступу до сусідніх файлів у sandbox-збірці виберіть папку музики кнопкою в секції.
+- **Панелі.** Головний плеєр, плейлист і EQ можна показувати окремо. Відкриті додаткові панелі тимчасово ховаються під час згортання плеєра й повертаються після його відновлення. У Liquid Glass підсуньте панелі одна до одної, щоб з’єднати їх. Діагональне перетягування нижнього правого кута найнижчої панелі масштабує весь комплект; також є меню **Вигляд → Масштаб панелей**. Права й нижня межі плейлиста змінюють його ширину й висоту. **Вигляд → Скинути розмір плейлиста** повертає типовий розмір. Між з’єднаними панелями залишається щілина 4 pt. Позиції, стики й розміри зберігаються; групу можна переносити між дисплеями.
+- **Зараз грає.** Секція праворуч має початкову ширину 75% ширини плеєра й висоту всього стосу панелей. Вона показує локальну обкладинку (`Cover.jpg`, `Folder.jpg`, `Cover.png` або вбудовану) і текст із тегів чи сусіднього `.lrc`/`.txt`. Її можна від’єднати або примагнітити до панелей і пересувати разом із плеєром. Для тексту є прокрутка в стилі плейлиста; часові позначки LRC прибираються для читання. Для доступу до сусідніх файлів у sandbox-збірці виберіть папку музики кнопкою в секції. Онлайн-обкладинки й онлайн-тексти не завантажуються.
 - **Мініплеєр.** Відображається поверх звичайних вікон і показує виконавця, альбом, трек, смугу часу, керування й компактний спектр. Подвійний клік по фону повертає повний плеєр.
-- **Скіни.** Liquid Glass та інші вбудовані теми доступні в меню **Вигляд**. Щоб імпортувати локальний скін, відкрийте **Вигляд → Керувати скінами… → Додати скіни…**, виберіть `.wsz`, `.wal` або `.zip` і натисніть **Застосувати**. MileniAmp підтримує графіку сумісних скінів Classic і статичні макети Modern. Сумісність Modern залежить від макета. Сценарії MAKI та динамічні макети наразі не підтримуються. [Зразок Classic-скіна Skin the Library](Skins/README.md)
+- **Вбудовані теми.** У меню **Вигляд → Тема** доступний Liquid Glass — єдина вбудована тема. Її намальовано кодом застосунку, окремий архів для неї не потрібен. Раніше вибрані вбудовані теми при запуску замінюються на Liquid Glass.
+- **Імпорт скінів.** Через **Вигляд → Керувати скінами… → Додати скіни…** або перетягуванням у менеджер можна додати кілька локальних `.wsz`, `.wal` чи `.zip`. Скін застосовується без перезапуску; його можна прибрати з бібліотеки, не видаляючи початковий архів. Менеджер показує звіт про пропущені й несумісні ресурси.
+- **Сумісність скінів.** MileniAmp показує графіку сумісних скінів Winamp Classic і статичні макети Modern для плеєра, плейлиста й EQ. Якщо в Modern немає сумісної панелі, для неї використовується вигляд MileniAmp. Сценарії MAKI та динамічні макети не підтримуються. [Зразок Classic-скіна Skin the Library](Skins/README.md)
+
+### Збереження, доступність і приватність
+
+- Черга, позиція, вибраний скін, розміри й видимість вікон, режими відтворення та налаштування EQ зберігаються локально. Відтворення після запуску не починається автоматично. Для вибраних файлів зберігається доступ між запусками. Недоступні файли з зовнішніх дисків або NAS не видаляються з черги; їх можна вибрати повторно.
+- Помилки й інформаційні повідомлення з’являються українською або англійською в діалогах із піктограмою та кнопкою закриття. Елементи керування мають підписи для VoiceOver і підтримують клавіатуру. Телеметрії немає; доступ до локальної мережі використовується для Cast, а перевірка оновлень запускається вручну.
 
 ### Швидкі клавіші
 
@@ -72,7 +81,7 @@ MileniAmp — нативний аудіоплеєр для macOS із темою
 | ⌘O / ⇧⌘O | Відкрити файл / відкрити файл і почати відтворення |
 | Пробіл / ⌘. | Відтворити або призупинити / зупинити |
 | ⌘[ / ⌘] | Попередній / наступний трек |
-| ⌘L / ⌘E | Показати або приховати плейлист / EQ |
+| ⌘L / ⌘E / ⌘I | Показати або приховати плейлист / EQ / «Зараз грає» |
 | ⌘F | Знайти трек у черзі |
 | ⇧⌘M | Перемкнути мініплеєр |
 | ⇧⌘T | Відкрити керування скінами |
@@ -89,14 +98,16 @@ MileniAmp is a native macOS audio player with a Liquid Glass theme, Winamp skin 
 
 Requires an Apple silicon Mac (M1 or later) and macOS 14 or later. Unzip the download, move `MileniAmp.app` to Applications, and open it. The build is ad hoc signed. If macOS restricts the first launch, follow Apple’s instructions. [Opening apps on your Mac](https://support.apple.com/en-us/102445)
 
-Change the interface language from **MileniAmp → Language**. Ukrainian and English are available independently of the macOS language. After confirmation, the player restarts and restores your queue.
+Change the interface language from **MileniAmp → Language**. Ukrainian and English are available independently of the macOS language. After confirmation, the player restarts and restores your queue. On first launch, the player, equalizer, playlist, and Now Playing panel are open. Later launches restore your chosen panel visibility.
 
 ### Playback
 
+- **Opening files.** Use **File → Open File…** to prepare a track, or **Open and Play…** to start it immediately. You can also open files from Finder or drag them into the queue.
 - **Audio formats.** Tested formats include MP3, FLAC, PCM WAV and AIFF, and AAC and ALAC in M4A. Compatibility depends on the codec and file settings.
 - **Playback controls.** Play, pause, stop, skip tracks, seek, adjust volume and stereo balance. Click the timer to switch between elapsed and remaining time. macOS media keys and Now Playing controls are available.
 - **Repeat and shuffle.** Repeat a track, album, artist, or the whole playlist. Shuffle the entire playlist or tracks by the current artist, album, or genre. When both modes define a group, playback stays within tracks that belong to both.
 - **Gapless playback.** During local playback, MileniAmp can prepare the next compatible track ahead of time. After restarting, press **Play** to resume from the previous position.
+- **Interruptions.** When the audio output changes or the Mac goes to sleep, the player keeps the position and pauses the track; press **Play** after recovery. A stale audio start cannot resume a stopped or replaced track.
 
 ### Local audio output
 
@@ -108,20 +119,20 @@ Choose a mode from **Playback → Local Audio Output**.
 | Match Track Sample Rate | MileniAmp sets the selected macOS output device to the track’s sample rate before playing. The device must support that rate. |
 | Exclusive PCM (Bit-perfect) | MileniAmp takes exclusive access through Core Audio hog mode and sends integer PCM without applying software volume, balance, EQ, or resampling. |
 
-Exclusive playback requires a compatible mono or stereo device and integer PCM, FLAC, or ALAC files. The player reports when the device cannot provide the required PCM format. Gapless playback in this mode requires matching sample rates and channel counts, with enough output bit depth for the next track. Changing the DAC’s sample rate can introduce a pause. DSD and DoP are currently unsupported.
+Exclusive playback requires a compatible mono or stereo device and integer PCM, FLAC, or ALAC files. The player reports when the device cannot provide the required PCM format. Gapless playback in this mode requires matching sample rates and channel counts, with enough output bit depth for the next track. Changing the DAC’s sample rate can introduce a pause. Match Track Sample Rate restores the device’s previous rate after Stop. If bit-perfect has no compatible integer PCM output, the player reports this and does not switch to the System Mixer without your choice. DSD and DoP are currently unsupported.
 
 ### Playlists and music library
 
-- **Queue.** Add files and folders, drag tracks to reorder them, remove selected entries, or clear the queue. Search by track title, artist, or album.
+- **Queue.** Add files and folders, drag tracks to reorder them, double-click to play a track, select and remove multiple entries, or clear the queue. Duplicate files stay separate entries; removing entries never deletes audio files. The current track, entry count, and total known duration are shown. Search by track title, artist, or album.
 - **Finder.** Select audio files, CUE sheets, or folders, right-click, and choose **Services → Add to MileniAmp**. The player appends them and continues the current track. Audio files are also available through **Open With**.
-- **Playlist files.** Import M3U, M3U8, PLS, and CUE. Export M3U8 or PLS. CUE splits an audio file into tracks. Keep the sheet and its referenced files in the same folder. Use the **Playlists** menu to locate the new path of a moved or unavailable file.
+- **Playlist files.** Import M3U, M3U8, PLS, and CUE. Export M3U8 or PLS. CUE splits an audio file into tracks. Keep the sheet and its referenced files in the same folder. For older M3U files, choose Windows-1251 or Windows-1252 as a fallback encoding. Unavailable entries remain marked in the list; use the **Playlists** menu to locate a moved file. The player reports skipped entries during import.
 - **Metadata.** The artist, album, and track title use different colors within a single row. Background shades distinguish album groups in Liquid Glass. When the title tag is missing, the player uses the filename. Hover over a row for 8 seconds to see available metadata.
-- **Folder playlists.** Add folders through **File → Folder Playlists**. Open a folder’s playlist, refresh it, or remove the folder from the watch list.
+- **Folder playlists.** Add folders through **File → Folder Playlists**. Watched folders refresh about every five seconds. You can also open a folder’s playlist, refresh it manually, or remove the folder from the watch list.
 
 ### Equalizer and visualization
 
-- **Ten-band EQ.** Use built-in presets, or save and delete your own. EQ settings can be stored per audio output. A peak meter helps you monitor signal level.
-- **Genre presets.** Enable EQ and automatic EQ in the **Playback** menu to select a preset from the audio tags or CUE genre. Unknown genres use the output profile.
+- **Ten-band EQ.** Adjust bands from 60 Hz to 16 kHz within ±12 dB, use built-in genre presets or Flat, and save or delete your own. Bypass EQ without losing its settings; separate profiles are saved per audio output. A peak meter shows signal level and clipping.
+- **Genre presets.** Enable EQ and automatic EQ in the preset list or **Playback** menu to select a preset from the audio tags or CUE genre. Categories include classical, jazz, rock, metal, pop, electronic, hip-hop, reggae, and acoustic. The current track’s genre takes priority; if it has no matching genre, another track from the same album may supply one. With no match, the manual output profile remains in effect. Choosing a preset or changing a band turns automatic mode off.
 - **Preamp and visualizer.** Adjust input gain independently of volume and genre presets. Use the **View** menu to select a spectrum, a waveform, or no visualization.
 
 ### Casting
@@ -137,10 +148,17 @@ Manage the queue, seek, and adjust Cast stream volume in MileniAmp. Use the same
 
 ### Windows, mini player, and skins
 
-- **Panels.** Show the main player, playlist, and EQ separately. In Liquid Glass, bring panels together to dock them. Drag the bottom-right corner of the lowest panel diagonally to scale the group. Drag the playlist’s right and bottom edges to resize it independently. **View → Reset Playlist Size** restores its default size. Docked panels keep a 4 pt gap.
-- **Now Playing.** The panel on the right shows local album art (`Cover.jpg`, `Folder.jpg`, `Cover.png`, or embedded art) and lyrics from tags or a neighboring `.lrc`/`.txt` file. Dock it beside the panels to move it with the player. In the sandbox build, use its folder button to grant access to neighboring files.
+- **Panels.** Show the main player, playlist, and EQ separately. Open auxiliary panels hide temporarily when the player is minimized and return when it is restored. In Liquid Glass, bring panels together to dock them. Drag the bottom-right corner of the lowest panel diagonally to scale the group, or use **View → Panel Scale**. Drag the playlist’s right and bottom edges to resize it independently. **View → Reset Playlist Size** restores its default size. Docked panels keep a 4 pt gap. Positions, docking, and sizes persist; the group can move between displays.
+- **Now Playing.** The panel on the right starts at 75% of the player width and spans the full panel stack height. It shows local album art (`Cover.jpg`, `Folder.jpg`, `Cover.png`, or embedded art) and lyrics from tags or a neighboring `.lrc`/`.txt` file. Detach it or dock it beside the panels to move it with the player. Lyrics use a playlist-style scrollbar; LRC timestamps are removed for reading. In the sandbox build, use its folder button to grant access to neighboring files. Online art and lyrics are not downloaded.
 - **Mini player.** Stays above regular windows and shows the artist, album, track, timeline, playback controls, and a compact spectrum. Double-click its background to return to the full player.
-- **Skins.** Liquid Glass and other built-in themes are available in the **View** menu. For local skins, choose **View → Manage Skins… → Add Skins…**, select a `.wsz`, `.wal`, or `.zip` archive, and click **Apply**. MileniAmp displays artwork from compatible Classic skins and static Modern layouts. Modern compatibility depends on the layout. MAKI scripts and dynamic layouts are currently unsupported. [Skin the Library Classic skin](Skins/README.md)
+- **Built-in themes.** **View → Theme** offers Liquid Glass as the only built-in theme. It is drawn by the app and needs no separate skin archive. Previously selected built-in themes fall back to Liquid Glass on launch.
+- **Skin import.** Use **View → Manage Skins… → Add Skins…** or drag multiple local `.wsz`, `.wal`, or `.zip` files into the manager. Apply a skin without restarting, or remove it from the library without deleting its source archive. The manager reports skipped and incompatible resources.
+- **Skin compatibility.** MileniAmp displays artwork from compatible Winamp Classic skins and static Modern player, playlist, and EQ layouts. When a Modern panel is unavailable, MileniAmp uses its native panel. MAKI scripts and dynamic layouts are unsupported. [Skin the Library Classic skin](Skins/README.md)
+
+### Persistence, accessibility, and privacy
+
+- The queue, position, selected skin, window size and visibility, playback modes, and EQ settings are stored locally. Playback never starts automatically after launch. Access to selected files is remembered across launches. Unavailable files on external drives or NAS remain in the queue and can be located again.
+- Errors and notices appear in Ukrainian or English dialogs with an icon and a Close button. Controls have VoiceOver labels and keyboard support. There is no telemetry; local network access is used for Cast, and update checks are manual.
 
 ### Keyboard shortcuts
 
@@ -149,7 +167,7 @@ Manage the queue, seek, and adjust Cast stream volume in MileniAmp. Use the same
 | ⌘O / ⇧⌘O | Open a file / open a file and start playback |
 | Space / ⌘. | Play or pause / stop |
 | ⌘[ / ⌘] | Previous / next track |
-| ⌘L / ⌘E | Show or hide the playlist / EQ |
+| ⌘L / ⌘E / ⌘I | Show or hide the playlist / EQ / Now Playing |
 | ⌘F | Search the queue |
 | ⇧⌘M | Toggle the mini player |
 | ⇧⌘T | Open the skin manager |

@@ -12,7 +12,7 @@ final class VisualizationView: NSView {
         }
     }
 
-    var colors = ThemePalette.graphite.visualizer {
+    var colors = ThemePalette.glass.visualizer {
         didSet { needsDisplay = true }
     }
 

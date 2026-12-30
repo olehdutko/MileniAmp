@@ -113,7 +113,7 @@ enum ModernSkinImporter {
         guard manifests.count == 1, let manifest = manifests.first else { throw WSZImportError.invalidArchive }
         let reader = ModernLayoutReader(files: files, manifest: manifest, diagnostics: diagnostics)
         let skins = try reader.read()
-        return WSZImportReport(theme: ThemeManifest(name: title.isEmpty ? "Modern" : title, palette: .graphite,
+        return WSZImportReport(theme: ThemeManifest(name: title.isEmpty ? "Modern" : title, palette: .glass,
                                                    modernPlayer: skins.player, modernPlaylist: skins.playlist,
                                                    modernEqualizer: skins.equalizer), diagnostics: reader.diagnostics)
     }

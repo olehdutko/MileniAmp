@@ -115,7 +115,7 @@ private func zipFile(_ records: [(String, Entry.EntryType, Data)], compress: Boo
     let decoder = JSONDecoder()
     #expect(try decoder.decode(ThemeManifest.self, from: encoder.encode(report.theme)) == report.theme)
 
-    let old = ThemeManifest(name: "Palette", palette: .graphite)
+    let old = ThemeManifest(name: "Palette", palette: .glass)
     #expect(try decoder.decode(ThemeManifest.self, from: encoder.encode(old)) == old)
     let partial = try zipFile([("MAIN.BMP", .file, main)])
     #expect(try !WSZImporter.read(partial, name: "Partial").theme.hasClassicPlayer)

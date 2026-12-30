@@ -11,7 +11,7 @@ import ThemeKit
     let cache = folder.appendingPathComponent("cache/themes.json")
     var library = try ThemeLibrary(location: cache)
 
-    let theme = ThemeManifest(name: "Studio", palette: .plum)
+    let theme = ThemeManifest(name: "Studio", palette: .glass)
     try library.install(theme)
     #expect(try ThemeLibrary(location: cache).themes == [theme])
     try library.remove(theme.id)
@@ -26,7 +26,7 @@ import ThemeKit
     var library = try ThemeLibrary(location: cache)
     try Data("blocks parent directory creation".utf8).write(to: folder)
     #expect(throws: (any Error).self) {
-        try library.install(ThemeManifest(name: "Studio", palette: .plum))
+        try library.install(ThemeManifest(name: "Studio", palette: .glass))
     }
     #expect(library.themes.isEmpty)
 }
@@ -36,10 +36,10 @@ import ThemeKit
     defer { try? FileManager.default.removeItem(at: folder) }
     let cache = folder.appendingPathComponent("themes.json")
     var library = try ThemeLibrary(location: cache)
-    let existing = ThemeManifest(name: "Existing", palette: .graphite)
-    let first = ThemeManifest(name: "First", palette: .plum)
-    let second = ThemeManifest(name: "Second", palette: .retro)
-    let updated = ThemeManifest(id: first.id, name: "Updated", palette: .retro)
+    let existing = ThemeManifest(name: "Existing", palette: .glass)
+    let first = ThemeManifest(name: "First", palette: .glass)
+    let second = ThemeManifest(name: "Second", palette: .glass)
+    let updated = ThemeManifest(id: first.id, name: "Updated", palette: .glass)
 
     try library.install([existing, first])
     try library.install([first, second, updated])

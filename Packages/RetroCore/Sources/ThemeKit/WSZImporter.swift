@@ -97,7 +97,7 @@ public enum WSZImporter {
             .trimmingCharacters(in: .whitespaces).prefix(80))
         if modern { return try ModernSkinImporter.read(resources, title: title, diagnostics: diagnostics) }
 
-        var palette = ThemePalette.graphite
+        var palette = ThemePalette.glass
         var applied = false
         var graphics: [String: Data] = [:]
         for name in graphicDimensions.keys.sorted() {

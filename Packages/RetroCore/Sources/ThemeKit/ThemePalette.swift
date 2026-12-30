@@ -42,26 +42,6 @@ public struct ThemePalette: Codable, Equatable, Sendable {
         visualizer: [ThemeColor(102, 196, 255), ThemeColor(255, 190, 70)],
         displayBackground: ThemeColor(8, 25, 44)
     )
-
-    public static let graphite = ThemePalette(
-        background: ThemeColor(28, 33, 41), panel: ThemeColor(32, 36, 43),
-        foreground: ThemeColor(236, 240, 246), accent: ThemeColor(94, 212, 245),
-        playing: ThemeColor(255, 185, 92), visualizer: [ThemeColor(67, 161, 218), ThemeColor(255, 185, 92)]
-    )
-
-    public static let plum = ThemePalette(
-        background: ThemeColor(39, 30, 48), panel: ThemeColor(43, 34, 52),
-        foreground: ThemeColor(247, 233, 248), accent: ThemeColor(227, 164, 246),
-        playing: ThemeColor(255, 196, 140), visualizer: [ThemeColor(181, 112, 228), ThemeColor(255, 196, 140)]
-    )
-
-    public static let retro = ThemePalette(
-        background: ThemeColor(34, 36, 36), panel: ThemeColor(43, 45, 42),
-        foreground: ThemeColor(204, 249, 151), accent: ThemeColor(149, 229, 116),
-        playing: ThemeColor(255, 192, 92),
-        visualizer: [ThemeColor(96, 195, 96), ThemeColor(255, 174, 75)],
-        displayBackground: ThemeColor(13, 27, 18)
-    )
 }
 
 public struct ThemeManifest: Identifiable, Codable, Equatable, Sendable {

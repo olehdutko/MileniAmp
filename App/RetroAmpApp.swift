@@ -1672,18 +1672,13 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func palette(forTheme id: String) -> ThemePalette? {
         switch id {
         case "glass": return .glass
-        case "graphite": return .graphite
-        case "plum": return .plum
-        case "retro": return .retro
         default: return themeLibrary?.themes.first { $0.id.uuidString == id }?.palette
         }
     }
 
     private var themeChoices: [ThemeChoice] {
-        let presets = ["glass", "graphite", "plum", "retro"].compactMap { id -> ThemeChoice? in
-            guard let palette = palette(forTheme: id) else { return nil }
-            return ThemeChoice(id: id, title: localized("theme." + id), palette: palette, importedID: nil, formatKey: nil)
-        }
+        let builtIn = ThemeChoice(id: "glass", title: localized("theme.glass"), palette: .glass,
+                                  importedID: nil, formatKey: nil)
         let imported = (themeLibrary?.themes ?? []).map { (theme: ThemeManifest) -> ThemeChoice in
             let compatibility: String? = switch (
                 theme.modernPlayer != nil, theme.modernPlaylist != nil, theme.modernEqualizer != nil
@@ -1698,7 +1693,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return ThemeChoice(id: theme.id.uuidString, title: theme.name, palette: theme.palette,
                                importedID: theme.id, formatKey: format, compatibilityKey: compatibility)
         }
-        return presets + imported
+        return [builtIn] + imported
     }
 
     private func rebuildThemeMenu(select id: String? = nil) {
