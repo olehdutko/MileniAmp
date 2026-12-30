@@ -1,14 +1,24 @@
 # MileniAmp
 
+**Ваша музика. Ваш звук. Ваш вигляд.** MileniAmp повертає на Mac задоволення від власної музичної колекції: компактні вікна, які примагнічуються одне до одного, улюблені скіни Winamp і звук, яким керуєте ви.
+
+**Your files. Your sound. Your player.** A native macOS player that brings back the joy of a personal music collection, with dockable panels, classic Winamp skins, and control over the audio output.
+
+[**Завантажити / Download for Apple Silicon**](https://github.com/olehdutko/MileniAmp/releases/latest/download/MileniAmp-macOS-arm64.zip) · macOS 14+
+
+**Аудіо / Audio: MP3 · FLAC · WAV (PCM) · AIFF (PCM) · M4A (AAC, ALAC)**
+
+**Плейлисти / Playlists: M3U · M3U8 · PLS · CUE**
+
 [Українська](#українська) · [English](#english)
 
 ## Знімки екрана / Screenshots
 
-**Liquid Glass — вбудований вигляд MileniAmp / MileniAmp’s built-in appearance**
+**Liquid Glass — вбудована тема MileniAmp**
 
 <img src="README-assets/liquid-glass.png" alt="MileniAmp із вбудованою темою Liquid Glass: плеєр, еквалайзер і плейлист / MileniAmp with the built-in Liquid Glass theme" width="720">
 
-**Імпортовані скіни Winamp / Imported Winamp skins**
+**Підтримка скінів Winamp**
 
 | Modern · MMD3 | Classic | Modern · компактний / compact |
 | :---: | :---: | :---: |
@@ -18,7 +28,26 @@
 
 ## Українська
 
-MileniAmp — нативний аудіоплеєр для macOS із темою Liquid Glass, підтримкою скінів Winamp і трансляцією через AirPlay та Google Cast.
+MileniAmp створений для тих, хто зберігає музику у файлах і хоче відкрити її без облікового запису, синхронізації з каталогом чи нав'язаного інтерфейсу. Це повноцінний нативний плеєр на Swift і AppKit, у якому ваші файли, вікна та налаштування залишаються під вашим контролем.
+
+### За що його варто спробувати
+
+- **Один плеєр — різні характери.** Вбудована тема Liquid Glass із власними панелями або ваші локальні скіни Winamp Classic і Modern. Імпортуйте скін та перемкніть вигляд без перезапуску.
+- **Вихід під ваш ЦАП.** Системний мікшер для щоденного прослуховування, частота аудіопристрою під трек або ексклюзивний цілочисельний PCM на сумісному виході. Обраний bit-perfect режим не підміняється мікшером без вашого вибору.
+- **EQ, що знає ваш трек.** Десять смуг, власні пресети та автоматичний вибір жанрового пресету за тегами поточної композиції або CUE.
+- **Альбом перед очима.** Окрема секція «Зараз грає» показує локальну обкладинку й текст пісні; плеєр, EQ, плейлист і секція з'єднуються та рухаються разом.
+- **Колекція без зайвих кроків.** CUE розділяє альбом на треки, сумісні композиції можуть переходити без паузи, папки створюють автоплейлисти, а файли можна додати прямо з Finder.
+- **Звук і далі поруч.** Перемикайтеся між локальним відтворенням, AirPlay і Google Cast, керуючи чергою з MileniAmp.
+
+### Аудіоформати та файли плейлистів
+
+| Що можна відкрити | Формати |
+| --- | --- |
+| Аудіо | **MP3, FLAC, WAV (PCM), AIFF (PCM), M4A (AAC або ALAC)** |
+| Плейлисти й розмітка альбомів | **M3U, M3U8, PLS, CUE** |
+| Експорт плейлистів | **M3U8, PLS** |
+
+Наведені аудіоформати перевірені на тестових файлах; сумісність конкретного файла залежить від кодека та його параметрів. CUE — розмітка треків, а не окремий аудіокодек. DSD (`.dsf`) і DoP наразі не підтримуються.
 
 ### Завантаження й перший запуск
 
@@ -104,7 +133,26 @@ MileniAmp — нативний аудіоплеєр для macOS із темою
 
 ## English
 
-MileniAmp is a native macOS audio player with a Liquid Glass theme, Winamp skin support, and streaming over AirPlay and Google Cast.
+MileniAmp is for people who keep their music as files and want to play it without an account, a streaming catalog, or a one-size-fits-all interface. Built natively with Swift and AppKit, it puts your collection, windows, and sound settings in your hands.
+
+### Why give it a listen?
+
+- **One player, many looks.** Use the built-in Liquid Glass theme or import your local Winamp Classic and Modern skins. Switch skins without restarting.
+- **Choose how your DAC plays.** Use the macOS mixer, match the device rate to the track, or send exclusive integer PCM to a compatible output. A selected bit-perfect mode never silently switches to the mixer.
+- **EQ that follows the music.** Ten bands, custom presets, and automatic genre presets from the current track's tags or CUE sheet.
+- **See the album while it plays.** A separate Now Playing panel shows local artwork and lyrics; the player, EQ, playlist, and artwork panel dock and move together.
+- **Your collection, ready to play.** Split albums into tracks with CUE, play compatible tracks gaplessly, watch folders as playlists, and add files from Finder.
+- **Take the sound with you.** Switch between local playback, AirPlay, and Google Cast while managing the queue in MileniAmp.
+
+### Supported audio and playlist formats
+
+| File type | Formats |
+| --- | --- |
+| Audio | **MP3, FLAC, WAV (PCM), AIFF (PCM), M4A (AAC or ALAC)** |
+| Playlists and album cue sheets | **M3U, M3U8, PLS, CUE** |
+| Playlist export | **M3U8, PLS** |
+
+These audio formats passed tests with sample files; support for a particular file depends on its codec and settings. CUE describes tracks within an audio file rather than being an audio codec. DSD (`.dsf`) and DoP are not currently supported.
 
 ### Download and first launch
 
