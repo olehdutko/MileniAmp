@@ -2,6 +2,20 @@
 
 [Українська](#українська) · [English](#english)
 
+## Знімки екрана / Screenshots
+
+**Liquid Glass — вбудований вигляд MileniAmp / MileniAmp’s built-in appearance**
+
+<img src="README-assets/liquid-glass.png" alt="MileniAmp із вбудованою темою Liquid Glass: плеєр, еквалайзер і плейлист / MileniAmp with the built-in Liquid Glass theme" width="720">
+
+**Імпортовані скіни Winamp / Imported Winamp skins**
+
+| Modern · MMD3 | Classic | Modern · компактний / compact |
+| :---: | :---: | :---: |
+| <img src="README-assets/winamp-modern-mmd3.png" alt="MileniAmp з імпортованим скіном Winamp Modern MMD3 / MileniAmp with an imported Winamp Modern MMD3 skin" width="320"> | <img src="README-assets/winamp-classic.png" alt="MileniAmp з імпортованим скіном Winamp Classic / MileniAmp with an imported Winamp Classic skin" width="240"> | <img src="README-assets/winamp-modern-compact.png" alt="MileniAmp з іншим імпортованим скіном Winamp Modern / MileniAmp with another imported Winamp Modern skin" width="280"> |
+
+Знімки демонструють підтримку імпортованих скінів; їхні архіви не входять до застосунку. / These screenshots demonstrate imported-skin support; the skin archives are not bundled with the app.
+
 ## Українська
 
 MileniAmp — нативний аудіоплеєр для macOS із темою Liquid Glass, підтримкою скінів Winamp і трансляцією через AirPlay та Google Cast.
