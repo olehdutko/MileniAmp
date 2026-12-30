@@ -39,6 +39,12 @@ MileniAmp працює з локальною музичною колекцією
 - **Робота з колекцією.** CUE дає змогу відтворювати треки з одного аудіофайлу, для сумісних треків доступна підготовка безшовного переходу. Є автоплейлисти з папок і додавання файлів через Finder.
 - **Трансляція.** Підтримуються AirPlay і Google Cast; чергою можна керувати в MileniAmp.
 
+### Обкладинка альбому й текст пісні
+
+Окрема секція «Зараз грає» оновлюється разом із поточним треком: угорі показує обкладинку альбому, нижче — текст пісні. Обкладинка береться з файлів `Cover.jpg`, `Folder.jpg` або `Cover.png` у папці альбому; якщо такого файлу немає, використовується зображення, вбудоване в аудіофайл. Текст читається з тегів треку або з однойменного файлу `.lrc` чи `.txt` поруч з аудіофайлом. Часові позначки LRC прибираються для читання; довгий текст можна прокручувати смугою в стилі плейлиста.
+
+Секція типово стоїть праворуч від плеєра: її ширина становить 75% ширини плеєра, а висота відповідає стосу плеєра, еквалайзера й плейлиста. Її можна від’єднати або примагнітити до інших панелей, щоб переносити їх разом. У sandbox-збірці доступ до сусідніх файлів можна надати кнопкою вибору папки в секції. Онлайн-обкладинки й онлайн-тексти зараз не завантажуються.
+
 ### Аудіоформати та файли плейлистів
 
 | Що можна відкрити | Формати |
@@ -106,7 +112,6 @@ MileniAmp працює з локальною музичною колекцією
 ### Вікна, мініплеєр і скіни
 
 - **Панелі.** Головний плеєр, плейлист і EQ можна показувати окремо. Відкриті додаткові панелі тимчасово ховаються під час згортання плеєра й повертаються після його відновлення. У Liquid Glass підсуньте панелі одна до одної, щоб з’єднати їх. Діагональне перетягування нижнього правого кута найнижчої панелі масштабує весь комплект; також є меню **Вигляд → Масштаб панелей**. Права й нижня межі плейлиста змінюють його ширину й висоту. **Вигляд → Скинути розмір плейлиста** повертає типовий розмір. Між з’єднаними панелями залишається щілина 4 pt. Позиції, стики й розміри зберігаються; групу можна переносити між дисплеями.
-- **Зараз грає.** Секція праворуч має початкову ширину 75% ширини плеєра й висоту всього стосу панелей. Вона показує локальну обкладинку (`Cover.jpg`, `Folder.jpg`, `Cover.png` або вбудовану) і текст із тегів чи сусіднього `.lrc`/`.txt`. Її можна від’єднати або примагнітити до панелей і пересувати разом із плеєром. Для тексту є прокрутка в стилі плейлиста; часові позначки LRC прибираються для читання. Для доступу до сусідніх файлів у sandbox-збірці виберіть папку музики кнопкою в секції. Онлайн-обкладинки й онлайн-тексти не завантажуються.
 - **Мініплеєр.** Відображається поверх звичайних вікон і показує виконавця, альбом, трек, смугу часу, керування й компактний спектр. Подвійний клік по фону повертає повний плеєр.
 - **Вбудовані теми.** У меню **Вигляд → Тема** доступний Liquid Glass — єдина вбудована тема. Її намальовано кодом застосунку, окремий архів для неї не потрібен. Раніше вибрані вбудовані теми при запуску замінюються на Liquid Glass.
 - **Імпорт скінів.** Через **Вигляд → Керувати скінами… → Додати скіни…** або перетягуванням у менеджер можна додати кілька локальних `.wsz`, `.wal` чи `.zip`. Скін застосовується без перезапуску; його можна прибрати з бібліотеки, не видаляючи початковий архів. Менеджер показує звіт про пропущені й несумісні ресурси.
@@ -143,6 +148,12 @@ MileniAmp works with a local music collection without requiring an account. The 
 - **Panels and metadata.** The player, equalizer, playlist, and Now Playing panel can dock and move together. Now Playing shows local album artwork and lyrics.
 - **Music collection.** CUE provides access to tracks within one audio file, and compatible tracks can be prepared for gapless playback. Folder playlists and Finder integration help organize files.
 - **Casting.** AirPlay and Google Cast are supported, with queue controls in MileniAmp.
+
+### Album artwork and lyrics
+
+The separate Now Playing panel follows the current track. It displays album artwork above the lyrics. Artwork comes from `Cover.jpg`, `Folder.jpg`, or `Cover.png` in the album folder; if none is available, the panel uses artwork embedded in the audio file. Lyrics come from track tags or a matching `.lrc` or `.txt` file beside the audio file. LRC timestamps are removed for reading, and longer lyrics use a playlist-style scrollbar.
+
+By default, the panel sits to the right of the player. Its width is 75% of the player width, and its height matches the combined player, equalizer, and playlist stack. Detach it or dock it with the other panels to move them together. In the sandbox build, the panel's folder button grants access to neighboring files. Online artwork and lyrics are not downloaded.
 
 ### Supported audio and playlist formats
 
@@ -211,7 +222,6 @@ Manage the queue, seek, and adjust Cast stream volume in MileniAmp. Use the same
 ### Windows, mini player, and skins
 
 - **Panels.** Show the main player, playlist, and EQ separately. Open auxiliary panels hide temporarily when the player is minimized and return when it is restored. In Liquid Glass, bring panels together to dock them. Drag the bottom-right corner of the lowest panel diagonally to scale the group, or use **View → Panel Scale**. Drag the playlist’s right and bottom edges to resize it independently. **View → Reset Playlist Size** restores its default size. Docked panels keep a 4 pt gap. Positions, docking, and sizes persist; the group can move between displays.
-- **Now Playing.** The panel on the right starts at 75% of the player width and spans the full panel stack height. It shows local album art (`Cover.jpg`, `Folder.jpg`, `Cover.png`, or embedded art) and lyrics from tags or a neighboring `.lrc`/`.txt` file. Detach it or dock it beside the panels to move it with the player. Lyrics use a playlist-style scrollbar; LRC timestamps are removed for reading. In the sandbox build, use its folder button to grant access to neighboring files. Online art and lyrics are not downloaded.
 - **Mini player.** Stays above regular windows and shows the artist, album, track, timeline, playback controls, and a compact spectrum. Double-click its background to return to the full player.
 - **Built-in themes.** **View → Theme** offers Liquid Glass as the only built-in theme. It is drawn by the app and needs no separate skin archive. Previously selected built-in themes fall back to Liquid Glass on launch.
 - **Skin import.** Use **View → Manage Skins… → Add Skins…** or drag multiple local `.wsz`, `.wal`, or `.zip` files into the manager. Apply a skin without restarting, or remove it from the library without deleting its source archive. The manager reports skipped and incompatible resources.
