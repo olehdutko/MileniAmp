@@ -10,9 +10,117 @@ private let formats = [
     "silence.flac", "silence.mp3"
 ]
 
+private final class SlowStartGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let permit = DispatchSemaphore(value: 0)
+    private var entered = false
+    private var calls = 0
+
+    var hasEntered: Bool { lock.withLock { entered } }
+    func start(_ engine: AVAudioEngine) throws {
+        let first = lock.withLock { () -> Bool in
+            calls += 1
+            entered = true
+            return calls == 1
+        }
+        if first { permit.wait() }
+        try engine.start()
+    }
+    func release() { permit.signal() }
+}
+
 @MainActor
 @Suite(.serialized)
 struct LocalPlaybackTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RETROAMP_TEST_AUDIO_OUTPUT"] == "1"))
+    func switchingMatchedRateBackToMixerKeepsPlaying() async throws {
+        guard let device = HALOutput.defaultDevice,
+              HALOutput.supportsRate(44_100, device: device) else { return }
+        let originalRate = HALOutput.nominalRate(device)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 132_300))
+        buffer.frameLength = 132_300
+        for channel in 0..<2 {
+            buffer.floatChannelData?[channel].initialize(repeating: 0, count: 132_300)
+        }
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        do {
+            let writer = try AVAudioFile(forWriting: url, settings: settings)
+            try writer.write(from: buffer)
+        }
+        let track = QueueEntry(url: url)
+        let backend = LocalAudioBackend()
+        backend.setOutputMode(.matchSampleRate)
+        let player = PlayerController(backend: backend)
+        defer { player.perform { $0.stop() } }
+        player.perform {
+            $0.append([track])
+            return $0.setVolume(0) + $0.open(track.id, autoplay: true)
+        }
+        try await waitUntil { backend.position > 0.025 }
+        let before = backend.position
+        player.switchOutput { backend.setOutputMode(.shared) }
+        try await waitUntil { backend.position > before + 0.025 }
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(backend.outputMode == .shared)
+        #expect(HALOutput.nominalRate(device) == originalRate)
+        #expect(player.state.failure == nil)
+        #expect(player.state.phase == .playing)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RETROAMP_TEST_AUDIO_OUTPUT"] == "1"))
+    func lateStartCannotReplaceNewTrack() async throws {
+        let gate = SlowStartGate()
+        let playback = LocalPlayback(engine: AVAudioEngine(), startEngine: { try gate.start($0) })
+        let next = fixture("silence.flac")
+        var startedURLs: [URL] = []
+        playback.onStarted = { if let url = playback.url { startedURLs.append(url) } }
+        defer { gate.release(); playback.unload() }
+        try playback.open(fixture("silence.wav"))
+        try playback.play()
+        try await waitUntil { gate.hasEntered }
+        try playback.open(next)
+        try playback.play()
+        gate.release()
+        try await waitUntil { playback.position > 0.02 }
+        #expect(playback.url == next)
+        #expect(startedURLs == [next])
+    }
+
+    @Test(arguments: ["pause", "stop", "seek", "track", "output"])
+    func slowStartCancellationDoesNotPlayStaleAudio(_ action: String) async throws {
+        let gate = SlowStartGate()
+        let engine = AVAudioEngine()
+        let playback = LocalPlayback(engine: engine, startEngine: { try gate.start($0) })
+        var started = 0
+        playback.onStarted = { started += 1 }
+        try playback.open(fixture("silence.wav"))
+        try playback.play()
+        defer { gate.release(); playback.unload() }
+        try await waitUntil { gate.hasEntered }
+        #expect(playback.isStarting)
+        switch action {
+        case "pause": playback.pause()
+        case "stop": playback.stop()
+        case "seek":
+            try playback.seek(to: 0.2)
+            playback.stop()
+        case "track":
+            try playback.open(fixture("silence.flac"))
+            playback.stop()
+        case "output":
+            LocalAudioBackend(playback: playback).setOutputMode(.exclusive)
+        default: break
+        }
+        gate.release()
+        try await waitUntil { !playback.isStarting }
+        #expect(started == 0)
+        #expect(!engine.isRunning)
+    }
+
     @Test func cueSliceClampsSeekingAndContinuesToFileEnd() throws {
         let playback = LocalPlayback()
         let url = fixture("silence.wav")
@@ -40,7 +148,7 @@ struct LocalPlaybackTests {
             $0.append([first, second])
             return $0.setVolume(0) + $0.open(first.id, autoplay: true)
         }
-        #expect(playback.hasFollowing)
+        try await waitUntil { playback.hasFollowing }
         try await waitUntil { player.state.active?.id == second.id }
         #expect(abs((player.state.active?.duration ?? 0) - 0.3) < 0.001)
         #expect(player.state.phase == .playing)
@@ -71,7 +179,7 @@ struct LocalPlaybackTests {
         #expect(playback.position == pausedAt)
         #expect(playback.state == .paused)
         try playback.play()
-        #expect(engine.isRunning)
+        try await waitUntil { engine.isRunning }
         try await waitUntil { playback.state == .finished }
     }
 
@@ -216,7 +324,7 @@ struct LocalPlaybackTests {
             $0.append(tracks)
             return $0.open(tracks[0].id, autoplay: true) + $0.setVolume(0)
         }
-        #expect(playback.hasFollowing)
+        try await waitUntil { playback.hasFollowing }
         try await waitUntil { player.state.active?.id == tracks[1].id }
         #expect(engine.isRunning)
         #expect(playback.hasFollowing)

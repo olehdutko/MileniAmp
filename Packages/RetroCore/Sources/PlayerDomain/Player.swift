@@ -90,6 +90,7 @@ public struct Player: Sendable {
 
     public enum Failure: String, Sendable {
         case fileUnavailable, outputUnavailable, outputInterrupted, castMediaUnavailable
+        case exclusiveTrackUnavailable, exclusiveFormatUnavailable, exclusiveDeviceUnavailable, sampleRateUnavailable
     }
 
     public enum Effect: Equatable, Sendable {
@@ -425,9 +426,11 @@ public struct Player: Sendable {
             phase = .paused
             failure = .outputInterrupted
             return []
-        case let .failed(ticket, .outputUnavailable) where ticket == generation && isLoaded && phase == .playing:
+        case let .failed(ticket, issue) where ticket == generation && isLoaded && phase == .playing &&
+            (issue == .outputUnavailable || issue == .sampleRateUnavailable ||
+             issue == .exclusiveFormatUnavailable || issue == .exclusiveDeviceUnavailable):
             phase = .paused
-            failure = .outputUnavailable
+            failure = issue
             return []
         case let .failed(ticket, issue) where ticket == generation &&
             (phase == .loading || phase == .playing || phase == .paused || phase == .seeking):

@@ -15,7 +15,7 @@ final class EqualizerWindow: NSWindowController {
     private let save = PresetIconButton()
     private let remove = PresetIconButton()
     private let rangeLabel = NSTextField(labelWithString: "−12…+12 dB")
-    private var firstUserPresetIndex: Int { 2 + GenreEQPreset.allCases.count }
+    private var firstUserPresetIndex: Int { 3 + GenreEQPreset.allCases.count }
     private let peak = NSLevelIndicator()
     private let clip = NSTextField(labelWithString: "")
     private let clock = ContinuousClock()
@@ -38,6 +38,7 @@ final class EqualizerWindow: NSWindowController {
     private var graphicsID: UUID?
     private(set) var modernView: ModernSkinView?
     var onModernTransport: ((ModernSkin.Action) -> Void)?
+    var onAutomaticGenreEQChange: (() -> Void)?
     static let nativeSize = NSSize(width: 660, height: 289)
 
 
@@ -56,7 +57,7 @@ final class EqualizerWindow: NSWindowController {
                                                         appropriateFor: nil, create: false)
             presets = try EqualizerPresets(url: directory.appendingPathComponent("RetroAmp/EQPresets.json"))
         } catch {
-            clip.stringValue = localized("eq.presetReadError")
+            AppDialogCenter.shared.show("eq.presetReadError", kind: .error, in: window)
         }
         populatePresets()
         refresh()
@@ -368,22 +369,24 @@ final class EqualizerWindow: NSWindowController {
     }
 
     func refresh() {
-        enabled.state = backend.isEQEnabled ? .on : .off
+        let usesProcessing = !backend.bypassesLocalProcessing
+        enabled.isEnabled = usesProcessing
+        enabled.state = backend.isEQEnabled && usesProcessing ? .on : .off
         updateEnableButtonAppearance()
         let settings = backend.eqSettings
         let gains = [backend.inputGain] + settings.gains
         let available = [true] + backend.availableEQBands
         for index in sliders.indices {
             sliders[index].floatValue = gains[index]
-            sliders[index].isEnabled = backend.isEQEnabled && available[index]
+            sliders[index].isEnabled = usesProcessing && backend.isEQEnabled && available[index]
             sliders[index].toolTip = available[index] ? nil : localized("eq.bandUnavailable")
             readouts[index].stringValue = available[index] ? String(format: "%+.1f", gains[index]) : "—"
         }
-        graphics?.refresh(settings, inputGain: backend.inputGain, enabled: backend.isEQEnabled, available: backend.availableEQBands)
+        graphics?.refresh(settings, inputGain: backend.inputGain, enabled: usesProcessing && backend.isEQEnabled, available: backend.availableEQBands)
         save.isEnabled = presets != nil
         remove.isEnabled = presetPicker.indexOfSelectedItem >= firstUserPresetIndex
         if let modernView {
-            modernView.refreshEqualizer(gains: gains, enabled: backend.isEQEnabled, available: available)
+            modernView.refreshEqualizer(gains: gains, enabled: usesProcessing && backend.isEQEnabled, available: available)
             modernView.menu = presetMenu(includeToggle: true)
         }
     }
@@ -421,7 +424,7 @@ final class EqualizerWindow: NSWindowController {
 
     private func populatePresets() {
         presetPicker.removeAllItems()
-        presetPicker.addItems(withTitles: [localized("eq.edited"), localized("eq.flat")])
+        presetPicker.addItems(withTitles: [localized("eq.edited"), localized("eq.autoGenre"), localized("eq.flat")])
         for preset in GenreEQPreset.allCases {
             presetPicker.menu?.addItem(NSMenuItem(title: localized("eq.genre." + preset.rawValue),
                                                    action: nil, keyEquivalent: ""))
@@ -441,11 +444,17 @@ final class EqualizerWindow: NSWindowController {
         let settings = backend.eqSettings
         let saved = presets?.items.firstIndex { $0.settings == settings }
         let builtIn = GenreEQPreset.allCases.firstIndex { $0.settings == settings }
-        if backend.automaticGenreEQ, let builtIn {
-            presetPicker.selectItem(at: builtIn + 2)
+        if let genre = backend.genrePreset {
+            let name = localized("eq.genre." + genre.rawValue)
+            presetPicker.item(at: 1)?.title = String(format: localized("eq.autoSelected"), name)
+        } else {
+            presetPicker.item(at: 1)?.title = localized("eq.autoNoMatch")
+        }
+        if backend.automaticGenreEQ {
+            presetPicker.selectItem(at: 1)
         } else {
             presetPicker.selectItem(at: saved.map { $0 + firstUserPresetIndex } ??
-                                    builtIn.map { $0 + 2 } ?? (settings == .flat ? 1 : 0))
+                                    builtIn.map { $0 + 3 } ?? (settings == .flat ? 2 : 0))
         }
     }
 
@@ -453,9 +462,15 @@ final class EqualizerWindow: NSWindowController {
         let index = presetPicker.indexOfSelectedItem
         let settings: EqualizerSettings
         if index == 1 {
+            backend.automaticGenreEQ = true
+            onAutomaticGenreEQChange?()
+            selectMatchingPreset()
+            refresh()
+            return
+        } else if index == 2 {
             settings = .flat
-        } else if (2..<firstUserPresetIndex).contains(index) {
-            settings = GenreEQPreset.allCases[index - 2].settings
+        } else if (3..<firstUserPresetIndex).contains(index) {
+            settings = GenreEQPreset.allCases[index - 3].settings
         } else if let presets, presets.items.indices.contains(index - firstUserPresetIndex) {
             settings = presets.items[index - firstUserPresetIndex].settings
         } else {
@@ -470,6 +485,7 @@ final class EqualizerWindow: NSWindowController {
     @objc private func savePreset() {
         guard let window else { return }
         let alert = NSAlert()
+        AppDialogCenter.decorate(alert, kind: .notice)
         alert.messageText = localized("eq.name")
         alert.addButton(withTitle: localized("eq.save"))
         alert.addButton(withTitle: localized("cancel"))
@@ -499,6 +515,7 @@ final class EqualizerWindow: NSWindowController {
         let index = presetPicker.indexOfSelectedItem - firstUserPresetIndex
         guard presets.items.indices.contains(index) else { return }
         let alert = NSAlert()
+        AppDialogCenter.decorate(alert, kind: .notice)
         alert.messageText = String(format: localized("eq.confirmDelete"), presets.items[index].name)
         alert.addButton(withTitle: localized("cancel"))
         alert.addButton(withTitle: localized("eq.delete"))
@@ -515,12 +532,7 @@ final class EqualizerWindow: NSWindowController {
     }
 
     private func showError(_ key: String) {
-        guard let window else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = localized(key)
-        alert.addButton(withTitle: localized("ok"))
-        alert.beginSheetModal(for: window)
+        AppDialogCenter.shared.show(key, kind: .error, in: window)
     }
 }
 

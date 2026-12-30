@@ -10,11 +10,12 @@ public struct WindowDocking {
         case below, above, left, right
 
         public func place(_ size: CGSize, beside target: CGRect) -> CGRect {
+            let gap = WindowDocking.gap
             let origin: CGPoint = switch self {
-            case .below: CGPoint(x: target.minX, y: target.minY - size.height)
-            case .above: CGPoint(x: target.minX, y: target.maxY)
-            case .left: CGPoint(x: target.minX - size.width, y: target.maxY - size.height)
-            case .right: CGPoint(x: target.maxX, y: target.maxY - size.height)
+            case .below: CGPoint(x: target.minX, y: target.minY - size.height - gap)
+            case .above: CGPoint(x: target.minX, y: target.maxY + gap)
+            case .left: CGPoint(x: target.minX - size.width - gap, y: target.maxY - size.height)
+            case .right: CGPoint(x: target.maxX + gap, y: target.maxY - size.height)
             }
             return CGRect(origin: origin, size: size)
         }
@@ -36,6 +37,7 @@ public struct WindowDocking {
         public var target: Panel { attachment.target }
     }
 
+    public static let gap: CGFloat = 4
     public static let snapDistance: CGFloat = 8
     public static let detachDistance: CGFloat = 12
     private var attachments: [Panel: Attachment] = [:]
@@ -111,12 +113,12 @@ public struct WindowDocking {
             let horizontalOverlap = min(frame.maxX, neighbor.maxX) - max(frame.minX, neighbor.minX)
             var candidates: [(Side, CGPoint)] = []
             if verticalOverlap >= min(32, min(frame.height, neighbor.height)) {
-                candidates += [(.left, CGPoint(x: neighbor.minX - frame.maxX, y: 0)),
-                               (.right, CGPoint(x: neighbor.maxX - frame.minX, y: 0))]
+                candidates += [(.left, CGPoint(x: neighbor.minX - Self.gap - frame.maxX, y: 0)),
+                               (.right, CGPoint(x: neighbor.maxX + Self.gap - frame.minX, y: 0))]
             }
             if horizontalOverlap >= min(32, min(frame.width, neighbor.width)) {
-                candidates += [(.below, CGPoint(x: 0, y: neighbor.minY - frame.maxY)),
-                               (.above, CGPoint(x: 0, y: neighbor.maxY - frame.minY))]
+                candidates += [(.below, CGPoint(x: 0, y: neighbor.minY - Self.gap - frame.maxY)),
+                               (.above, CGPoint(x: 0, y: neighbor.maxY + Self.gap - frame.minY))]
             }
             for (side, offset) in candidates {
                 let distance = abs(offset.x) + abs(offset.y)
@@ -138,13 +140,14 @@ public struct WindowDocking {
     ) -> [CGRect]? {
         guard !sizes.isEmpty else { return [player] }
         let width = sizes.reduce(player.width) { max($0, $1.width) }
-        let height = sizes.reduce(player.height) { $0 + $1.height }
+        let height = sizes.reduce(player.height) { $0 + $1.height + Self.gap }
         guard width <= visible.width, height <= visible.height else { return nil }
 
         let group = fit(CGRect(x: player.minX, y: player.maxY - height, width: width, height: height),
                         within: visible)
         var top = group.maxY
-        return ([player.size] + sizes).map { size in
+        return ([player.size] + sizes).enumerated().map { index, size in
+            if index > 0 { top -= Self.gap }
             top -= size.height
             return CGRect(origin: CGPoint(x: group.minX, y: top), size: size)
         }
@@ -154,19 +157,20 @@ public struct WindowDocking {
         below player: CGRect, lower: [CGSize], beside side: CGSize, within visible: CGRect
     ) -> [CGRect]? {
         let leftWidth = lower.reduce(player.width) { max($0, $1.width) }
-        let leftHeight = lower.reduce(player.height) { $0 + $1.height }
-        let width = leftWidth + side.width
+        let leftHeight = lower.reduce(player.height) { $0 + $1.height + Self.gap }
+        let width = leftWidth + Self.gap + side.width
         let height = max(leftHeight, side.height)
         guard width <= visible.width, height <= visible.height else { return nil }
 
         let group = fit(CGRect(x: player.minX, y: player.maxY - height, width: width, height: height),
                         within: visible)
         var top = group.maxY
-        let left = ([player.size] + lower).map { size in
+        let left = ([player.size] + lower).enumerated().map { index, size in
+            if index > 0 { top -= Self.gap }
             top -= size.height
             return CGRect(origin: CGPoint(x: group.minX, y: top), size: size)
         }
-        return left + [CGRect(x: group.minX + leftWidth, y: group.maxY - side.height,
+        return left + [CGRect(x: group.minX + leftWidth + Self.gap, y: group.maxY - side.height,
                               width: side.width, height: side.height)]
     }
 

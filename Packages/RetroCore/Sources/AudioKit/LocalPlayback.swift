@@ -4,6 +4,18 @@ import AudioToolbox
 import Foundation
 import PlayerDomain
 
+private final class EngineStarter: @unchecked Sendable {
+    let engine: AVAudioEngine
+    let start: @Sendable (AVAudioEngine) throws -> Void
+
+    init(engine: AVAudioEngine, start: @escaping @Sendable (AVAudioEngine) throws -> Void) {
+        self.engine = engine
+        self.start = start
+    }
+
+    func run() throws { try start(engine) }
+}
+
 @MainActor
 public final class LocalPlayback {
     public enum State: String {
@@ -23,6 +35,10 @@ public final class LocalPlayback {
 
     var onEnd: (() -> Void)?
     var onOutputInterrupted: ((TimeInterval) -> Void)?
+    var onStartFailed: (() -> Void)?
+    var onStarted: (() -> Void)?
+    var onStartSettled: (() -> Void)?
+    var isStarting: Bool { startPending }
 
     public private(set) var state: State = .empty
     public private(set) var url: URL?
@@ -49,7 +65,13 @@ public final class LocalPlayback {
         return max(storedPosition, min(duration, anchor + elapsed))
     }
 
-    private let engine: AVAudioEngine
+    private var engine: AVAudioEngine
+    private let startEngine: @Sendable (AVAudioEngine) throws -> Void
+    private var startPending = false
+    private var startTicket: UInt64 = 0
+    private var wantsPlayback = false
+    private var needsReconnect = false
+    private var needsRebuild = false
     private(set) lazy var airPlayPlayer = AVPlayer()
     private(set) var airPlayEnabled = false
     private var airPlaySeeking = false
@@ -99,19 +121,47 @@ public final class LocalPlayback {
         self.init(engine: AVAudioEngine())
     }
 
-    init(engine: AVAudioEngine) {
+    init(engine: AVAudioEngine, startEngine: @escaping @Sendable (AVAudioEngine) throws -> Void = { try $0.start() }) {
         self.engine = engine
-        engine.attach(node)
-        engine.attach(gainStage)
+        self.startEngine = startEngine
         gainStage.bands[0].bypass = true
-        engine.attach(equalizer)
-        engine.attach(trackMixer)
         EqualizerSettings.configure(equalizer)
         equalizer.bypass = true
+        attachEngineGraph()
+    }
+
+    private func attachEngineGraph() {
+        for node in [node, gainStage, equalizer, trackMixer] as [AVAudioNode] {
+            engine.attach(node)
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(engineConfigurationChanged),
             name: .AVAudioEngineConfigurationChange, object: engine
         )
+    }
+
+    func rebuildEngineForRateChange() {
+        if startPending {
+            invalidatePendingStart()
+            needsRebuild = true
+            needsReconnect = true
+            return
+        }
+        // The old output unit can still receive HAL's asynchronous reconfiguration.
+        let previous = engine
+        NotificationCenter.default.removeObserver(self, name: .AVAudioEngineConfigurationChange, object: previous)
+        cancelSegment()
+        previous.stop()
+        if hasTap {
+            trackMixer.removeTap(onBus: 0)
+            hasTap = false
+        }
+        for node in [node, gainStage, equalizer, trackMixer] as [AVAudioNode] {
+            previous.detach(node)
+        }
+        hasConnection = false
+        engine = AVAudioEngine()
+        attachEngineGraph()
     }
 
     public func open(_ url: URL, cueTrack: CueTrack? = nil) throws {
@@ -122,10 +172,17 @@ public final class LocalPlayback {
             throw PlaybackError.unsupportedAudio
         }
 
-        cancelSegment()
-        engine.stop()
+        if startPending {
+            invalidatePendingStart()
+            clearScheduledState()
+            needsReconnect = true
+        } else {
+            cancelSegment()
+            engine.stop()
+        }
         describe(candidate, url: url, range: range)
-        if airPlayEnabled { prepareAirPlayItem() } else { reconnect(format) }
+        if airPlayEnabled { prepareAirPlayItem() }
+        else if !startPending { reconnect(format) }
         storedPosition = 0
         state = .ready
     }
@@ -168,7 +225,12 @@ public final class LocalPlayback {
     }
 
     public func play() throws {
-        guard let file, state != .playing else { return }
+        guard let file, state != .playing || startPending else { return }
+        if startPending {
+            wantsPlayback = true
+            state = .playing
+            return
+        }
         if airPlayEnabled {
             if airPlayPlayer.currentItem == nil { prepareAirPlayItem() }
             if storedPosition >= duration { storedPosition = 0 }
@@ -183,11 +245,17 @@ public final class LocalPlayback {
         }
         if !engine.isRunning {
             reconnect(file.processingFormat)
-            do {
-                try engine.start()
-            } catch {
-                throw PlaybackError.outputUnavailable
+            wantsPlayback = true
+            state = .playing
+            startPending = true
+            startTicket &+= 1
+            let ticket = startTicket
+            let starter = EngineStarter(engine: engine, start: startEngine)
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let started = (try? starter.run()) != nil
+                await self?.finishStart(ticket: ticket, started: started)
             }
+            return
         }
         if storedPosition >= duration {
             cancelSegment()
@@ -199,10 +267,77 @@ public final class LocalPlayback {
         pcm?.setCapture(visualMode != .off)
         node.play()
         state = .playing
+        onStarted?()
+    }
+
+    private func finishStart(ticket: UInt64, started: Bool) {
+        guard startPending else { return }
+        startPending = false
+        if ticket != startTicket {
+            engine.stop()
+            if needsRebuild {
+                needsRebuild = false
+                rebuildEngineForRateChange()
+            }
+            if needsReconnect, let file, !airPlayEnabled {
+                reconnect(file.processingFormat)
+            }
+            needsReconnect = false
+            if wantsPlayback {
+                state = .paused
+                do { try play() }
+                catch { startFailed() }
+            }
+            onStartSettled?()
+            return
+        }
+        if !started {
+            startFailed()
+        } else {
+            guard wantsPlayback, let file, !airPlayEnabled else {
+                engine.stop()
+                onStartSettled?()
+                return
+            }
+            if storedPosition >= duration { storedPosition = 0 }
+            updateTap()
+            if !scheduled { schedule(from: storedPosition, in: file) }
+            pcm?.setCapture(visualMode != .off)
+            node.play()
+            state = .playing
+            onStarted?()
+        }
+        onStartSettled?()
+    }
+
+    private func startFailed() {
+        wantsPlayback = false
+        state = .outputInterrupted
+        onStartFailed?()
+    }
+
+    private func invalidatePendingStart() {
+        guard startPending else { return }
+        startTicket &+= 1
+        wantsPlayback = false
+    }
+
+    private func clearScheduledState() {
+        generation &+= 1
+        pcm?.setCapture(false)
+        scheduled = false
+        following = nil
+        reachedBoundary = false
+        sampleOrigin = 0
     }
 
     public func pause() {
         guard state == .playing else { return }
+        if startPending {
+            invalidatePendingStart()
+            state = .paused
+            return
+        }
         storedPosition = position
         pcm?.setCapture(false)
         if airPlayEnabled { airPlayPlayer.pause() } else { node.pause() }
@@ -211,8 +346,13 @@ public final class LocalPlayback {
 
     public func stop() {
         guard file != nil else { return }
-        cancelSegment()
-        engine.stop()
+        if startPending {
+            invalidatePendingStart()
+            clearScheduledState()
+        } else {
+            cancelSegment()
+            engine.stop()
+        }
         if airPlayEnabled { clearAirPlayItem() }
         storedPosition = 0
         state = .stopped
@@ -240,7 +380,10 @@ public final class LocalPlayback {
             seekAirPlay(to: storedPosition)
             return
         }
-        cancelSegment()
+        if startPending {
+            invalidatePendingStart()
+            clearScheduledState()
+        } else { cancelSegment() }
         storedPosition = min(max(seconds, 0), duration)
         if storedPosition == duration {
             if wasPlaying { state = .finished }
@@ -277,8 +420,13 @@ public final class LocalPlayback {
         guard enabled != airPlayEnabled else { return }
         let wasPlaying = state == .playing
         storedPosition = position
-        cancelSegment()
-        engine.stop()
+        if startPending {
+            invalidatePendingStart()
+            clearScheduledState()
+        } else {
+            cancelSegment()
+            engine.stop()
+        }
         airPlayEnabled = enabled
         if enabled {
             airPlayPlayer.volume = trackMixer.outputVolume
@@ -407,6 +555,7 @@ public final class LocalPlayback {
     }
 
     private func updateTap() {
+        guard !startPending else { return }
         guard hasConnection else { return }
         let needsTap = (observesPeak && meter != nil) || (visualMode != .off && pcm != nil)
         guard needsTap != hasTap else { return }
@@ -424,12 +573,7 @@ public final class LocalPlayback {
     }
 
     private func cancelSegment() {
-        generation &+= 1
-        pcm?.setCapture(false)
-        scheduled = false
-        following = nil
-        reachedBoundary = false
-        sampleOrigin = 0
+        clearScheduledState()
         node.stop()
     }
 
@@ -512,15 +656,23 @@ public final class LocalPlayback {
         guard state == .playing || state == .paused else { return }
         let interruptedAt = position
         if airPlayEnabled { clearAirPlayItem() }
-        cancelSegment()
-        engine.stop()
+        if startPending {
+            invalidatePendingStart()
+            clearScheduledState()
+        } else {
+            cancelSegment()
+            engine.stop()
+        }
         state = .outputInterrupted
         onOutputInterrupted?(interruptedAt)
     }
 
     @objc nonisolated private func engineConfigurationChanged(_ notification: Notification) {
+        guard let changed = notification.object as? AVAudioEngine else { return }
+        let identity = ObjectIdentifier(changed)
         Task { @MainActor [weak self] in
-            guard let self, !self.airPlayEnabled, !self.engine.isRunning else { return }
+            guard let self, ObjectIdentifier(self.engine) == identity,
+                  !self.airPlayEnabled, !self.startPending, !self.engine.isRunning else { return }
             self.interruptOutput()
         }
     }

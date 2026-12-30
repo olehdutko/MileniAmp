@@ -49,6 +49,74 @@ func localized(_ key: String) -> String {
     AppLanguage.string(key)
 }
 
+@MainActor
+enum AppDialogKind: Equatable {
+    case error, notice
+}
+
+@MainActor
+final class AppDialogCenter {
+    static let shared = AppDialogCenter()
+
+    private struct Request {
+        let message: String
+        let details: String
+        let kind: AppDialogKind
+        let window: NSWindow
+    }
+
+    private var pending: [Request] = []
+    private var showing = false
+    private var retryScheduled = false
+
+    static func decorate(_ alert: NSAlert, kind: AppDialogKind) {
+        alert.alertStyle = kind == .error ? .critical : .informational
+        let symbol = kind == .error ? "exclamationmark.triangle.fill" : "bell.fill"
+        let label = localized(kind == .error ? "dialog.error.icon" : "dialog.notice.icon")
+        alert.icon = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+    }
+
+    func show(_ key: String, kind: AppDialogKind, details: String = "", in window: NSWindow?) {
+        showText(localized(key), kind: kind, details: details, in: window)
+    }
+
+    func showText(_ message: String, kind: AppDialogKind, details: String = "", in window: NSWindow?) {
+        guard let window else { return }
+        let request = Request(message: message, details: details, kind: kind, window: window)
+        guard !pending.contains(where: { $0.message == message && $0.details == details && $0.kind == kind }) else { return }
+        pending.append(request)
+        displayNext()
+    }
+
+    private func displayNext() {
+        guard !showing, let request = pending.first else { return }
+        let host = request.window.isVisible ? request.window : (NSApp.keyWindow ?? NSApp.mainWindow)
+        guard let host, host.attachedSheet == nil else {
+            guard !retryScheduled else { return }
+            retryScheduled = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self else { return }
+                self.retryScheduled = false
+                self.displayNext()
+            }
+            return
+        }
+        showing = true
+        let alert = NSAlert()
+        Self.decorate(alert, kind: request.kind)
+        alert.messageText = request.message
+        alert.informativeText = request.details
+        alert.addButton(withTitle: localized("close"))
+        alert.beginSheetModal(for: host) { [weak self] _ in
+            guard let self else { return }
+            self.pending.removeFirst()
+            self.showing = false
+            self.displayNext()
+        }
+    }
+}
+
 func selectedAudioFile(_ url: URL, id: UUID = UUID(), title: String? = nil,
                        duration: TimeInterval? = nil, isUnavailable: Bool = false) -> QueueEntry {
     QueueEntry.selectedFile(url, id: id, title: title, duration: duration, isUnavailable: isUnavailable,
@@ -73,6 +141,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var loadedSession = SavedSession()
     private var observedSession: SavedSession?
     private var sessionWarning: String?
+    private var presentedSessionWarnings = Set<String>()
     private var isReadyToSave = false
     private var themeMenu: NSMenu?
     private var themeWindow: ThemeWindow?
@@ -83,6 +152,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var visualizerMenuItems: [NSMenuItem] = []
     private var visualizerTimer: Timer?
     private var displayedGeneration: UInt64?
+    private var presentedFailureGeneration: UInt64?
+    private var presentedFailureKind: Player.Failure?
     private let visualizer = VisualizationView()
     private var visualizerMode = VisualizationMode.spectrum
     private lazy var player = PlayerController(backend: backend)
@@ -100,6 +171,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var modernPlayer: ModernSkinView?
     private var playlist: PlaylistWindow?
     private var equalizer: EqualizerWindow?
+    private var nowPlaying: NowPlayingWindow?
+    private var nowPlayingDocking: NowPlayingDocking?
+    private var nowPlayingFolderBookmark: Data?
     private var miniPlayer: MiniPlayer?
     private let trackMetadata = TrackMetadataIndex()
     private lazy var queueBrowser = QueueBrowser(player: player, metadata: trackMetadata)
@@ -165,8 +239,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         makeWindow()
         if loadedSession.windows["playlist"]?.visible == true { togglePlaylist() }
         if loadedSession.windows["equalizer"]?.visible == true { toggleEqualizer() }
-        window?.makeKeyAndOrderFront(nil)
         panels.layoutDefaultPanels()
+        if loadedSession.windows["nowPlaying"]?.visible != false { toggleNowPlaying() }
+        window?.makeKeyAndOrderFront(nil)
         updateZoomMenu()
         var baseline = snapshot()
         baseline.position = 0
@@ -194,6 +269,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 $0.setPlaybackTags(tags)
                 return []
             }
+            self.updateGenrePreset()
             self.playlist?.refreshMetadata()
             self.queueBrowser.refreshMetadata()
         }
@@ -203,11 +279,19 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.trackMetadata.update(self.player.state.entries, active: self.player.state.active)
             self.updateGenrePreset()
             self.refresh()
+            self.nowPlaying?.update(for: self.player.state.active)
             self.playlist?.refresh()
             self.queueBrowser.refresh()
             self.equalizer?.refresh()
             self.media?.update()
         }
+        #if DEBUG
+        if let paths = ProcessInfo.processInfo.environment["RETROAMP_UI_TEST_OPEN_FILES"] {
+            open(paths.components(separatedBy: "\n").map { URL(fileURLWithPath: $0) })
+        } else if let path = ProcessInfo.processInfo.environment["RETROAMP_UI_TEST_OPEN_FILE"] {
+            open([URL(fileURLWithPath: path)])
+        }
+        #endif
         openDocuments(pendingURLs)
         pendingURLs.removeAll()
         refresh()
@@ -333,7 +417,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         visualizerMode = VisualizationMode(rawValue: saved.visualizer) ?? .spectrum
         showsRemainingTime = saved.remainingTime
         folderPlaylists.restore(saved.folderPlaylists ?? [])
+        nowPlayingFolderBookmark = saved.nowPlayingFolderBookmark
         outputProfiles = saved.outputProfiles ?? [:]
+        backend.setOutputMode(saved.localOutputMode ?? .shared)
         outputUID = outputMonitor.currentUID
         defaultOutputProfile = saved.outputFallback ??
             OutputEQProfile(settings: saved.equalizer, enabled: saved.equalizerEnabled)
@@ -381,8 +467,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var profiles = outputProfiles
         if let uid = outputUID, profiles[uid] != nil || profiles.count < 128 { profiles[uid] = profile }
         session.outputProfiles = profiles.isEmpty ? nil : profiles
+        session.localOutputMode = backend.outputMode == .shared ? nil : backend.outputMode
         session.outputFallback = outputUID == nil ? profile : defaultOutputProfile
         session.folderPlaylists = folderPlaylists.sources.isEmpty ? nil : folderPlaylists.sources
+        session.nowPlayingFolderBookmark = nowPlayingFolderBookmark
         session.theme = themeID
         session.visualizer = visualizerMode.rawValue
         session.zoom = Int(panels.zoom)
@@ -404,6 +492,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             } else {
                 session.windows[key]?.scale = scale
             }
+        }
+        if let info = nowPlaying?.window {
+            session.windows["nowPlaying"] = .init(frame: info.frame, visible: nowPlayingDocking?.isOpen ?? info.isVisible,
+                                                    manuallyPlaced: nowPlayingDocking?.isAttached == false ? true : nil)
         }
         return session
     }
@@ -443,6 +535,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if menuItem.action == #selector(setInputGain(_:)) {
             menuItem.state = Float(menuItem.tag) == backend.inputGain ? .on : .off
+        }
+        if menuItem.action == #selector(selectLocalOutputMode(_:)) {
+            let mode = (menuItem.representedObject as? String).flatMap(LocalOutputMode.init(rawValue:))
+            menuItem.state = mode == backend.outputMode ? .on : .off
         }
         if menuItem.action == #selector(selectShuffleMode(_:)) {
             let mode = (menuItem.representedObject as? String).flatMap(Player.ShuffleMode.init(rawValue:))
@@ -511,6 +607,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         playbackMenu.addItem(repeatItem)
         playbackMenu.addItem(menuItem("timeMode", action: #selector(toggleTimeMode), key: ""))
         playbackMenu.addItem(menuItem("player.airPlay.menu", action: #selector(showAirPlay(_:)), key: ""))
+        let outputItem = NSMenuItem(title: localized("audioOutput"), action: nil, keyEquivalent: "")
+        outputItem.submenu = playbackModeMenu(key: "audioOutput", modes: LocalOutputMode.allCases.map(\.rawValue),
+                                             selected: backend.outputMode.rawValue, action: #selector(selectLocalOutputMode(_:)))
+        playbackMenu.addItem(outputItem)
         playbackMenu.addItem(.separator())
         playbackMenu.addItem(menuItem("eq.autoGenre", action: #selector(toggleGenreEQ), key: ""))
         let gainItem = NSMenuItem(title: localized("eq.preamp"), action: nil, keyEquivalent: "")
@@ -528,7 +628,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: localized("view"))
         viewMenu.addItem(menuItem("playlist", action: #selector(togglePlaylist), key: "l"))
+        viewMenu.addItem(menuItem("playlist.resetSize", action: #selector(resetPlaylistSize), key: ""))
         viewMenu.addItem(menuItem("equalizer", action: #selector(toggleEqualizer), key: "e"))
+        viewMenu.addItem(menuItem("nowPlaying.title", action: #selector(toggleNowPlaying), key: "i"))
         viewMenu.addItem(menuItem("queueSearch.title", action: #selector(findInQueue), key: "f"))
         let mini = menuItem("mini.title", action: #selector(toggleMiniPlayer), key: "m")
         mini.keyEquivalentModifierMask = [.command, .shift]
@@ -590,6 +692,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
               let host = activePlayerWindow, host.attachedSheet == nil else { return }
 
         let alert = NSAlert()
+        AppDialogCenter.decorate(alert, kind: .notice)
         alert.messageText = localized("language.confirmTitle")
         alert.informativeText = localized("language.confirmMessage")
         alert.addButton(withTitle: localized("language.restart"))
@@ -961,6 +1064,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     self.backend.setAirPlayEnabled(true)
                 }
                 self.updateCastDevices()
+            } else if self.backend.outputMode != .shared {
+                self.player.switchOutput { self.backend.setAirPlayEnabled(true) }
             } else {
                 self.backend.setAirPlayEnabled(true)
             }
@@ -973,6 +1078,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         castConnectionTask = nil
         if backend.googleCast != nil {
             player.switchOutput { backend.setGoogleCast(nil) }
+        } else if backend.airPlayEnabled, backend.outputMode != .shared {
+            player.switchOutput { backend.setAirPlayEnabled(false) }
         } else {
             backend.setAirPlayEnabled(false)
         }
@@ -1001,8 +1108,12 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         button.selectItem(at: 0)
         button.isEnabled = castConnectionTask == nil
-        if let statusKey { castStatus?.stringValue = localized(statusKey) }
-        else if connected != nil { castStatus?.stringValue = localized("player.cast.connected") }
+        if let statusKey {
+            castStatus?.stringValue = ""
+            airPlayPopover.performClose(nil)
+            AppDialogCenter.shared.show(statusKey, kind: .error, in: activePlayerWindow)
+        }
+        else if connected != nil { castStatus?.stringValue = "" }
         else if castConnectionTask != nil { castStatus?.stringValue = localized("player.cast.connecting") }
         else if castDiscoveryTask != nil && castDevices.isEmpty { castStatus?.stringValue = localized("player.cast.searching") }
         else { castStatus?.stringValue = "" }
@@ -1021,6 +1132,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         self.castDevices = devices
                         self.updateCastDevices()
                     case .unavailable:
+                        self.castDiscoveryTask?.cancel()
+                        self.castDiscoveryTask = nil
                         self.updateCastDevices(statusKey: "player.cast.network")
                     }
                 }
@@ -1036,6 +1149,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.castConnectionTask = nil
                 self.localPlaybackButton?.isEnabled = true
                 self.updateCastDevices()
+                self.airPlayPopover.performClose(nil)
+                AppDialogCenter.shared.show("player.cast.connected", kind: .notice, in: self.activePlayerWindow)
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.castConnectionTask = nil
@@ -1177,6 +1292,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             miniPlayer = controller
         }
+        nowPlayingDocking?.hideWithPlayer()
         panels.hideForMiniPlayer()
         miniPlayer?.window?.makeKeyAndOrderFront(nil)
         miniPlayer?.refresh()
@@ -1187,6 +1303,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard panels.isInMiniPlayerMode, miniPlayer?.window?.attachedSheet == nil else { return }
         miniPlayer?.window?.orderOut(nil)
         panels.restoreFromMiniPlayer()
+        nowPlayingDocking?.restoreWithPlayer()
         updateVisualization()
     }
 
@@ -1204,7 +1321,6 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func updateGenrePreset() {
-        guard backend.automaticGenreEQ else { return }
         let state = player.state
         let preset = state.active.flatMap { trackMetadata.genrePreset(for: $0, in: state.entries) }
         guard backend.genrePreset != preset else { return }
@@ -1216,8 +1332,71 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         OutputEQProfile(settings: backend.manualEQSettings, enabled: backend.isEQEnabled)
     }
 
+    @objc private func selectLocalOutputMode(_ item: NSMenuItem) {
+        guard let value = item.representedObject as? String, let mode = LocalOutputMode(rawValue: value) else { return }
+        setLocalOutputMode(mode)
+    }
+
+    private func setLocalOutputMode(_ mode: LocalOutputMode) {
+        guard mode != backend.outputMode else { return }
+        if backend.googleCast != nil || backend.airPlayEnabled {
+            backend.setOutputMode(mode)
+            observeSessionChanges()
+        } else {
+            player.switchOutput { backend.setOutputMode(mode) }
+        }
+    }
+
+    private func showOutputRecoveryIfNeeded(_ failure: Player.Failure, generation: UInt64) -> Bool {
+        let recoverable: Set<Player.Failure> = [
+            .exclusiveTrackUnavailable, .exclusiveFormatUnavailable, .exclusiveDeviceUnavailable, .sampleRateUnavailable
+        ]
+        guard recoverable.contains(failure),
+              let window = activePlayerWindow, window.isVisible, window.attachedSheet == nil else { return false }
+
+        let canMatch = backend.outputMode == .exclusive && backend.canMatchLoadedTrackRate
+        guard backend.outputMode != .shared else { return false }
+        let modes: [LocalOutputMode] = canMatch ? [.matchSampleRate, .shared] : [.shared]
+        let alert = NSAlert()
+        AppDialogCenter.decorate(alert, kind: .error)
+        alert.messageText = localized("audioOutput.recovery")
+        alert.informativeText = localized(failure.rawValue)
+        for mode in modes { alert.addButton(withTitle: localized("audioOutput.play." + mode.rawValue)) }
+        alert.addButton(withTitle: localized("close")).keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: window) { [weak self] response in
+            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            guard let self, modes.indices.contains(index), self.player.state.generation == generation else { return }
+            self.setLocalOutputMode(modes[index])
+            self.player.perform { $0.play() }
+        }
+        return true
+    }
+
+    private func showPlayerMessageIfNeeded(_ state: Player) {
+        guard let host = activePlayerWindow else { return }
+        if let failure = state.failure,
+           (presentedFailureGeneration != state.generation || presentedFailureKind != failure) {
+            if showOutputRecoveryIfNeeded(failure, generation: state.generation) {
+                presentedFailureGeneration = state.generation
+                presentedFailureKind = failure
+            } else if host.attachedSheet == nil || backend.outputMode == .shared {
+                presentedFailureGeneration = state.generation
+                presentedFailureKind = failure
+                AppDialogCenter.shared.show(failure.rawValue, kind: .error, in: host)
+            }
+        }
+        if let sessionWarning {
+            self.sessionWarning = nil
+            if presentedSessionWarnings.insert(sessionWarning).inserted {
+                let kind: AppDialogKind = sessionWarning == "session.recovered" ? .notice : .error
+                AppDialogCenter.shared.show(sessionWarning, kind: kind, in: host)
+            }
+        }
+    }
+
     private func updateOutputProfile(_ uid: String?) {
         guard outputUID != uid else { return }
+        backend.outputDeviceDidChange()
         if let previous = outputUID {
             if outputProfiles[previous] != nil || outputProfiles.count < 128 {
                 outputProfiles[previous] = currentOutputProfile
@@ -1268,11 +1447,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 let scoped = Bundle.main.object(forInfoDictionaryKey: "RetroAmpBookmarkMode") as? String == "scoped"
                 try self.folderPlaylists.add(url, securityScoped: scoped)
             } catch {
-                let alert = NSAlert()
-                alert.messageText = localized("folders.error")
                 NSLog("%@ could not watch the selected folder: %@", applicationName, error.localizedDescription)
-                alert.addButton(withTitle: localized("ok"))
-                alert.runModal()
+                AppDialogCenter.shared.show("folders.error", kind: .error, in: self.activePlayerWindow)
             }
         }
     }
@@ -1288,6 +1464,12 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func removeFolderPlaylist(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID else { return }
         folderPlaylists.remove(id)
+    }
+
+    @objc private func resetPlaylistSize() {
+        _ = playlistController()
+        panels.resetPlaylistSize()
+        observeSessionChanges()
     }
 
     @objc private func togglePlaylist() {
@@ -1323,6 +1505,111 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return controller
     }
 
+    @objc private func toggleNowPlaying() {
+        if panels.isInMiniPlayerMode {
+            showFullPlayer()
+            if panels.isInMiniPlayerMode || nowPlaying?.window?.isVisible == true { return }
+        }
+        if window?.isMiniaturized == true {
+            panels.reopenPlayer()
+            if nowPlaying?.window?.isVisible == true { return }
+        }
+        guard let playerWindow = window else { return }
+        var initialFrame: NSRect?
+        let visiblePanels = [playerWindow, equalizer?.window, playlist?.window]
+            .compactMap { $0 }.filter { $0.isVisible }
+        func stackRightEdge() -> CGFloat {
+            visiblePanels.filter {
+                abs($0.frame.minX - playerWindow.frame.minX) <= WindowDocking.detachDistance
+            }.map(\.frame.maxX).max() ?? playerWindow.frame.maxX
+        }
+        let savedInformation = loadedSession.windows["nowPlaying"]
+        let appearsDocked: Bool
+        if let savedFrame = savedInformation?.frame {
+            appearsDocked = abs(savedFrame.minX - stackRightEdge() - WindowDocking.gap) <= WindowDocking.snapDistance
+                && abs(savedFrame.maxY - playerWindow.frame.maxY) <= WindowDocking.snapDistance
+        } else {
+            appearsDocked = false
+        }
+        let attachToPlayer = savedInformation?.manuallyPlaced != true || appearsDocked
+        if let info = nowPlaying, info.window?.isVisible == true {
+            info.window?.orderOut(nil)
+            observeSessionChanges()
+            return
+        }
+        if nowPlaying == nil {
+            let playerSize = playerWindow.frame.size
+            let stackHeight = playerWindow.frame.maxY - (visiblePanels.map(\.frame.minY).min() ?? playerWindow.frame.minY)
+            let defaultHeight = themeID == "glass" ? playerSize.height * 3
+                : playerSize.height + EqualizerWindow.nativeSize.height + 300
+            let size = NSSize(width: (playerSize.width * 0.75).rounded(),
+                              height: (visiblePanels.count == 3 ? stackHeight : defaultHeight).rounded())
+            let controller = NowPlayingWindow(size: size, folderBookmark: nowPlayingFolderBookmark)
+            guard controller.window != nil else { return }
+            controller.onChooseFolder = { [weak self] in self?.chooseNowPlayingFolder() }
+            let bounds = (playerWindow.screen ?? NSScreen.main)?.visibleFrame ?? playerWindow.frame
+            let overflow = attachToPlayer ? max(0, stackRightEdge() + WindowDocking.gap + size.width - bounds.maxX) : 0
+            if overflow > 0 {
+                let shifted = max(bounds.minX, playerWindow.frame.minX - overflow)
+                playerWindow.setFrameOrigin(NSPoint(x: shifted, y: playerWindow.frame.minY))
+                panels.layoutDefaultPanels()
+            }
+            let frame = NSRect(x: stackRightEdge() + WindowDocking.gap,
+                               y: playerWindow.frame.maxY - size.height,
+                               width: size.width, height: size.height)
+            if !attachToPlayer, let saved = loadedSession.windows["nowPlaying"]?.frame {
+                initialFrame = WindowDocking.fit(NSRect(origin: saved.origin, size: size), within: bounds)
+            } else {
+                initialFrame = WindowDocking.fit(frame, within: bounds)
+            }
+            nowPlaying = controller
+        }
+        nowPlaying?.update(for: player.state.active)
+        nowPlaying?.showWindow(nil)
+        if let initialFrame { nowPlaying?.window?.setFrame(initialFrame, display: true) }
+        if nowPlayingDocking == nil, let infoWindow = nowPlaying?.window {
+            nowPlayingDocking = NowPlayingDocking(player: playerWindow, information: infoWindow,
+                                                  attached: attachToPlayer,
+                                                  nearbyPanels: { [weak self] in
+                [self?.equalizer?.window, self?.playlist?.window].compactMap { $0 }
+            })
+            nowPlayingDocking?.onAttachmentChange = { [weak self] in self?.observeSessionChanges() }
+        }
+        nowPlayingDocking?.alignIfAttached()
+        nowPlaying?.window?.makeKeyAndOrderFront(nil)
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["RETROAMP_UI_TEST_FRAME_LOG"] {
+            Task { @MainActor [weak self] in
+                guard let frame = self?.nowPlaying?.window?.frame else { return }
+                try? "\(frame.minX),\(frame.minY),\(frame.width),\(frame.height); content=\(self?.nowPlaying?.window?.contentView?.frame.height ?? -1)".write(
+                    toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+        #endif
+        observeSessionChanges()
+    }
+
+    private func chooseNowPlayingFolder() {
+        guard let infoWindow = nowPlaying?.window else { return }
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.allowsMultipleSelection = false
+        picker.message = localized("nowPlaying.folderHelp")
+        picker.beginSheetModal(for: infoWindow) { [weak self] response in
+            guard response == .OK, let self, let folder = picker.url else { return }
+            do {
+                let access = LocalFileAccess(selectedURL: folder)
+                let bookmark = try access.makeBookmark(readOnlySecurityScope: true)
+                self.nowPlayingFolderBookmark = bookmark
+                self.nowPlaying?.setFolderBookmark(bookmark, for: self.player.state.active)
+                self.observeSessionChanges()
+            } catch {
+                AppDialogCenter.shared.show("nowPlaying.folderError", kind: .error, in: infoWindow)
+            }
+        }
+    }
+
     @objc private func toggleEqualizer() {
         if panels.isInMiniPlayerMode {
             showFullPlayer()
@@ -1343,6 +1630,11 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             equalizer = controller
             controller.onModernTransport = { [weak self] action in self?.performModernAction(action) }
+            controller.onAutomaticGenreEQChange = { [weak self] in
+                guard let self else { return }
+                self.updateGenrePreset()
+                self.observeSessionChanges()
+            }
             applyPalette()
         }
         _ = backend.takePeak()
@@ -1453,6 +1745,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         rebuildThemeMenu()
         themeWindow?.showWindow(nil)
+        if themeLibrary == nil {
+            AppDialogCenter.shared.show("themes.unavailable", kind: .error, in: themeWindow?.window)
+        }
     }
 
     @objc private func selectTheme(_ sender: NSMenuItem) {
@@ -1583,7 +1878,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if immediate.count > visible.count {
             visible.append(String(format: localized("theme.more"), immediate.count - visible.count))
         }
-        themeAlert(heading, details: visible.joined(separator: "\n"), parent: parent)
+        themeAlert(heading, details: visible.joined(separator: "\n"),
+                   kind: failures.isEmpty ? .notice : .error, parent: parent)
     }
 
     @objc private func openThemeReport() {
@@ -1594,9 +1890,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let report = lastThemeReport,
               let host = (parent?.isVisible == true ? parent : window), host.attachedSheet == nil else { return }
         let alert = NSAlert()
+        AppDialogCenter.decorate(alert, kind: report.heading == "themes.failed" || report.heading == "themes.partial" ? .error : .notice)
         alert.messageText = localized("themes.report.title")
         alert.informativeText = localized(report.heading)
-        alert.addButton(withTitle: localized("ok"))
+        alert.addButton(withTitle: localized("close"))
         if !report.lines.isEmpty {
             let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 380, height: 190))
             scroll.hasVerticalScroller = true
@@ -1628,6 +1925,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !importingTheme, let parent, parent.attachedSheet == nil,
               let theme = themeLibrary?.themes.first(where: { $0.id == id }) else { return }
         let alert = NSAlert()
+        AppDialogCenter.decorate(alert, kind: .notice)
         alert.messageText = String(format: localized("theme.removeConfirm"), theme.name)
         alert.informativeText = localized("theme.removeCache")
         alert.addButton(withTitle: localized("cancel"))
@@ -1644,13 +1942,10 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func themeAlert(_ message: String, details: String = "", parent: NSWindow? = nil) {
+    private func themeAlert(_ message: String, details: String = "", kind: AppDialogKind = .error,
+                            parent: NSWindow? = nil) {
         guard let host = (parent?.isVisible == true ? parent : window) else { return }
-        let alert = NSAlert()
-        alert.messageText = localized(message)
-        alert.informativeText = details
-        alert.addButton(withTitle: localized("ok"))
-        alert.beginSheetModal(for: host)
+        AppDialogCenter.shared.show(message, kind: kind, details: details, in: host)
     }
 
     private func applyPlayerSkin() {
@@ -1934,6 +2229,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func refresh() {
+        volume.isEnabled = !backend.bypassesLocalProcessing
+        balance.isEnabled = !backend.bypassesLocalProcessing
         player.samplePosition()
         observeSessionChanges()
         updateVisualization()
@@ -1941,16 +2238,14 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                     equalizer?.window?.isMiniaturized != true && !NSApp.isHidden)
         equalizer?.refreshMeter()
         let state = player.state
+        showPlayerMessageIfNeeded(state)
         let playing = state.phase == .playing
-        let glass = themeID == "glass"
-        let message = (state.failure?.rawValue ?? sessionWarning).map(localized)
         let trackTitle = state.active.map { trackMetadata.playerTitle(for: $0) ?? "—" } ?? localized("noTrack")
-        title.stringValue = glass ? message ?? trackTitle : trackTitle
-        title.toolTip = message ?? (state.active == nil ? nil : trackTitle)
-        title.textColor = glass && state.failure != nil ? .systemRed : palette.foreground.appKit
-        status.stringValue = message ?? ""
-        status.textColor = state.failure != nil ? .systemRed : palette.accent.appKit
-        status.isHidden = glass || message == nil
+        title.stringValue = trackTitle
+        title.toolTip = state.active == nil ? nil : trackTitle
+        title.textColor = palette.foreground.appKit
+        status.stringValue = ""
+        status.isHidden = true
         let playLabel = localized(playing ? "pause" : "play")
         let playTitle = themeID == "glass" ? "" : playLabel
         if play.title != playTitle { play.title = playTitle }
@@ -1987,7 +2282,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if elapsedChanged || durationChanged {
             (window as? RetroAmpPanelWindow)?.refreshGlassRendering()
         }
-        classicPlayer?.refresh(state, title: trackTitle, message: message,
+        classicPlayer?.refresh(state, title: trackTitle, message: nil,
                                time: elapsed.title, canSeek: seek.isEnabled,
                                equalizer: equalizer?.window?.isVisible == true,
                                playlist: playlist?.window?.isVisible == true)

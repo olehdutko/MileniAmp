@@ -405,6 +405,7 @@ final class PanelWindows: NSObject {
         if !playlistWasResized, stack.last == .playlist, let playlist = windows[.playlist],
            zoomViews[.playlist]?.glass != true, playlist.styleMask.contains(.resizable) {
             let availableHeight = visible.height - player.frame.height - sizes.dropLast().reduce(0) { $0 + $1.height }
+                - CGFloat(sizes.count) * WindowDocking.gap
             sizes[sizes.count - 1].height = min(playlist.frame.height, max(playlist.minSize.height, availableHeight))
         }
 
@@ -429,10 +430,10 @@ final class PanelWindows: NSObject {
                 let anchor = player.frame
                 let size = window.frame.size
                 let origins = [
-                    CGPoint(x: anchor.minX, y: anchor.minY - size.height),
-                    CGPoint(x: anchor.maxX, y: anchor.maxY - size.height),
-                    CGPoint(x: anchor.minX - size.width, y: anchor.maxY - size.height),
-                    CGPoint(x: anchor.minX, y: anchor.maxY)
+                    CGPoint(x: anchor.minX, y: anchor.minY - size.height - WindowDocking.gap),
+                    CGPoint(x: anchor.maxX + WindowDocking.gap, y: anchor.maxY - size.height),
+                    CGPoint(x: anchor.minX - size.width - WindowDocking.gap, y: anchor.maxY - size.height),
+                    CGPoint(x: anchor.minX, y: anchor.maxY + WindowDocking.gap)
                 ]
                 let candidates = origins.map { WindowDocking.fit(CGRect(origin: $0, size: size), within: visible) }
                 let frame = candidates.first { proposal in !occupied.contains { $0.intersects(proposal) } }
@@ -440,6 +441,22 @@ final class PanelWindows: NSObject {
                 setFrame(frame, for: panel)
                 occupied.append(frame)
             }
+        }
+    }
+
+    func resetPlaylistSize() {
+        glassPlaylistSize = nil
+        playlistWasResized = false
+        guard let window = windows[.playlist] else { return }
+        if zoomViews[.playlist]?.glass == true {
+            layoutDefaultPanels()
+        } else {
+            let body = CGSize(width: 560, height: 300)
+            let content = zoomViews[.playlist].map { $0.contentSize(forBody: body, at: $0.zoom) } ?? body
+            let size = window.frameRect(forContentRect: CGRect(origin: .zero, size: content)).size
+            setFrame(CGRect(x: window.frame.minX, y: window.frame.maxY - size.height,
+                            width: size.width, height: size.height), for: .playlist)
+            layoutDefaultPanels()
         }
     }
 
@@ -470,6 +487,19 @@ final class PanelWindows: NSObject {
             } else if !manualPanels.contains(target) {
                 graph.attach(panel, to: .player, side: saved.side)
             }
+        }
+
+        // Older sessions can retain manually placed frames after losing their
+        // attachment. Recover a near seam using the current snap tolerance.
+        for panel in stackOrder where open.contains(panel) && manualPanels.contains(panel)
+            && graph.parent(of: panel) == nil {
+            let target: Panel = panel == .equalizer ? .player : (open.contains(.equalizer) ? .equalizer : .player)
+            guard let frame = windows[panel]?.frame, let neighbor = windows[target]?.frame,
+                  abs(frame.minX - neighbor.minX) <= WindowDocking.snapDistance,
+                  abs(neighbor.minY - frame.maxY - WindowDocking.gap) <= WindowDocking.snapDistance else { continue }
+            graph.attach(panel, to: target)
+            glassAttachments.attach(panel, to: target)
+            manualPanels.remove(panel)
         }
 
         var tail = Panel.player

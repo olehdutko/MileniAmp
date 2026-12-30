@@ -165,13 +165,17 @@ final class AboutWindow: NSWindowController {
                 switch try await ReleaseCheck.latest(comparedTo: self.version) {
                 case let .available(version):
                     self.releases.isHidden = false
-                    self.showStatus(String(format: localized("about.updateAvailable"), version))
+                    self.clearStatus()
+                    AppDialogCenter.shared.showText(String(format: localized("about.updateAvailable"), version),
+                                                    kind: .notice, in: self.window)
                 case .current:
-                    self.showStatus(localized("about.upToDate"))
+                    self.clearStatus()
+                    AppDialogCenter.shared.show("about.upToDate", kind: .notice, in: self.window)
                 }
             } catch {
                 self.releases.isHidden = false
-                self.showStatus(localized("about.updateFailed"))
+                self.clearStatus()
+                AppDialogCenter.shared.show("about.updateFailed", kind: .error, in: self.window)
             }
         }
     }
@@ -179,6 +183,12 @@ final class AboutWindow: NSWindowController {
     private func showStatus(_ text: String) {
         updateStatus.stringValue = text
         updateStatus.isHidden = false
+        resizeToFit()
+    }
+
+    private func clearStatus() {
+        updateStatus.stringValue = ""
+        updateStatus.isHidden = true
         resizeToFit()
     }
 

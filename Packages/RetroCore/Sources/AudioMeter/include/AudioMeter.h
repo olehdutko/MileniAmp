@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include "DirectPCM.h"
 
 typedef struct RetroPeak RetroPeak;
 RetroPeak *RetroPeakCreate(void);

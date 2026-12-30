@@ -10,8 +10,8 @@ import Testing
     let visible: [WindowDocking.Panel: CGRect] = [.player: player]
     let snap = docking.closestSnap(for: .equalizer, frame: equalizer, visible: visible)
     #expect(snap?.target == .player)
-    #expect(snap?.frame.maxY == player.minY)
-    #expect(docking.closestSnap(for: .equalizer, frame: equalizer.offsetBy(dx: 0, dy: -1), visible: visible) == nil)
+    #expect(snap?.frame.maxY == player.minY - WindowDocking.gap)
+    #expect(docking.closestSnap(for: .equalizer, frame: equalizer.offsetBy(dx: 0, dy: -5), visible: visible) == nil)
     #expect(docking.closestSnap(for: .equalizer, frame: equalizer.offsetBy(dx: 700, dy: 0), visible: visible) == nil)
 }
 
@@ -45,8 +45,8 @@ import Testing
 
     #expect(frames.map(\.minX) == [-400, -400, -400])
     #expect(frames.map(\.size) == [player.size] + sizes)
-    #expect(frames[0].minY == frames[1].maxY)
-    #expect(frames[1].minY == frames[2].maxY)
+    #expect(frames[0].minY - frames[1].maxY == WindowDocking.gap)
+    #expect(frames[1].minY - frames[2].maxY == WindowDocking.gap)
     #expect(frames[2].minY == screen.minY)
     #expect(frames.allSatisfy { screen.contains($0) })
     #expect(WindowDocking.verticalStack(below: player, sizes: sizes, within: .init(x: 0, y: 0, width: 900, height: 500)) == nil)
@@ -75,8 +75,8 @@ import Testing
     let frames = try #require(WindowDocking.columns(below: player, lower: [eq], beside: playlist, within: screen))
     #expect(frames.map(\.size) == [player.size, eq, playlist])
     #expect(frames.allSatisfy { screen.contains($0) })
-    #expect(frames[0].minY == frames[1].maxY)
-    #expect(frames[0].maxX == frames[2].minX)
+    #expect(frames[0].minY - frames[1].maxY == WindowDocking.gap)
+    #expect(frames[2].minX - frames[0].maxX == WindowDocking.gap)
 }
 
 @Test func alignedSnapRoundsToSharedEdgesAndSkipsOccupiedSides() throws {
@@ -86,12 +86,12 @@ import Testing
     let snap = try #require(docking.closestSnap(for: .playlist, frame: below, visible: [.player: player], alignEdges: true))
     #expect(snap.attachment == .init(target: .player, side: .below))
     #expect(snap.frame.minX == player.minX)
-    #expect(snap.frame.maxY == player.minY)
+    #expect(player.minY - snap.frame.maxY == WindowDocking.gap)
     #expect(docking.closestSnap(for: .playlist, frame: below, visible: [.player: player], alignEdges: true) { _ in false } == nil)
     let right = CGRect(x: 453, y: 370, width: 210, height: 150)
     let lateral = try #require(docking.closestSnap(for: .equalizer, frame: right, visible: [.player: player], alignEdges: true))
     #expect(lateral.attachment == .init(target: .player, side: .right))
-    #expect(lateral.frame.minX == player.maxX)
+    #expect(lateral.frame.minX - player.maxX == WindowDocking.gap)
     #expect(lateral.frame.maxY == player.maxY)
 }
 
@@ -110,8 +110,8 @@ import Testing
         let equalizer = try #require(frames[.equalizer])
         let playlist = try #require(frames[.playlist])
         #expect(player.minX == equalizer.minX && equalizer.minX == playlist.minX)
-        #expect(abs(player.minY - equalizer.maxY) < 0.0001)
-        #expect(abs(equalizer.minY - playlist.maxY) < 0.0001)
+        #expect(abs(player.minY - equalizer.maxY - WindowDocking.gap) < 0.0001)
+        #expect(abs(equalizer.minY - playlist.maxY - WindowDocking.gap) < 0.0001)
         #expect(playlist.size == sizes[.playlist])
     }
     docking.detach(.equalizer)
@@ -139,7 +139,7 @@ import Testing
         let playlist = try #require(frames[.playlist])
         #expect(player == main.offsetBy(dx: offset.x, dy: offset.y))
         #expect(player.minX == equalizer.minX && equalizer.minX == playlist.minX)
-        #expect(player.minY == equalizer.maxY && equalizer.minY == playlist.maxY)
+        #expect(player.minY - equalizer.maxY == WindowDocking.gap && equalizer.minY - playlist.maxY == WindowDocking.gap)
         #expect(playlist.size == originals[.playlist]?.size)
     }
 

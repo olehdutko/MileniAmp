@@ -897,11 +897,11 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     @objc private func locateSelectedFile() {
         guard let window, table.selectedRowIndexes.count == 1,
               let entry = entries.first(where: { $0.id == selectedIDs.first }) else {
-            showError("playlist.selectOne")
+            showError("playlist.selectOne", kind: .notice)
             return
         }
         if player.state.active?.id == entry.id, !entry.isUnavailable {
-            showError("playlist.relinkUnavailableOnly")
+            showError("playlist.relinkUnavailableOnly", kind: .notice)
             return
         }
         let panel = NSOpenPanel()
@@ -1022,10 +1022,11 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
                 return []
             }
         } else if let empty {
-            showError(empty)
+            showError(empty, kind: .notice)
         }
         if batch.skipped > 0 {
-            showError("playlist.unsupported", detail: String(format: localized("playlist.skipped"), batch.skipped))
+            showError("playlist.unsupported", detail: String(format: localized("playlist.skipped"), batch.skipped),
+                      kind: .notice)
         }
     }
 
@@ -1067,13 +1068,8 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true
     }
 
-    private func showError(_ key: String, detail: String = "") {
-        guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = localized(key)
-        alert.informativeText = detail
-        alert.addButton(withTitle: localized("ok"))
-        alert.beginSheetModal(for: window)
+    private func showError(_ key: String, detail: String = "", kind: AppDialogKind = .error) {
+        AppDialogCenter.shared.show(key, kind: kind, details: detail, in: window)
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
@@ -1186,14 +1182,14 @@ private final class MetadataTooltipScrollView: NSScrollView {
     override func mouseExited(with event: NSEvent) { onExit?() }
 }
 
-private final class PlaylistScrollView: NSScrollView {
+final class PlaylistScrollView: NSScrollView {
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
         (verticalScroller as? PlaylistTickScroller)?.needsDisplay = true
     }
 }
 
-private final class PlaylistTickScroller: NSScroller {
+final class PlaylistTickScroller: NSScroller {
     private let trackMarks = CAShapeLayer()
     private let thumbMarks = CAShapeLayer()
 

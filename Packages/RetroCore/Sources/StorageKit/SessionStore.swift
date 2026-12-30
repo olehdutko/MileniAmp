@@ -25,6 +25,8 @@ public struct SavedSession: Codable, Equatable, Sendable {
     public var remainingTime = false
     public var language: String?
     public var folderPlaylists: [FolderPlaylist]?
+    public var nowPlayingFolderBookmark: Data?
+    public var localOutputMode: LocalOutputMode?
     public var outputFallback: OutputEQProfile?
     public var outputProfiles: [String: OutputEQProfile]?
     public var windows: [String: Panel] = [:]
@@ -76,6 +78,7 @@ public struct SavedSession: Codable, Equatable, Sendable {
                   [size.width, size.height].allSatisfy { $0.isFinite && $0 > 0 && $0 < 100_000 }
               }) ?? true,
               folderPlaylists.map({ $0.count <= 32 && Set($0.map(\.id)).count == $0.count }) ?? true,
+              nowPlayingFolderBookmark.map({ $0.count <= 65_536 }) ?? true,
               outputProfiles.map({ $0.count <= 128 }) ?? true,
               queue.count <= 10_000,
               Set(queue.map(\.id)).count == queue.count,

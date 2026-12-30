@@ -176,10 +176,9 @@ final class ThemeWindow: NSWindowController, NSTableViewDataSource, NSTableViewD
         install.isEnabled = canImport && !isImporting
         apply.isEnabled = selected().map { $0.id != activeID } ?? false
         remove.isEnabled = !isImporting && selected()?.importedID != nil
-        let status = if !canImport { "themes.unavailable" }
-        else if isImporting { "themes.importing" }
+        let status = if isImporting { "themes.importing" }
         else { selected()?.compatibilityKey ?? "themes.dropHint" }
-        hint.stringValue = localized(status)
+        hint.stringValue = canImport ? localized(status) : ""
         hint.toolTip = hint.stringValue
     }
 

@@ -15,14 +15,14 @@
 "paused" = "Paused";
 "stopped" = "Stopped";
 "finished" = "Finished";
-"outputInterrupted" = "Playback was interrupted. Press Play to continue.";
+"outputInterrupted" = "Playback stopped because the audio output changed. Check your audio device, then press Play to continue.";
 "openError" = "Could not open this audio file.";
 "outputError" = "Could not start audio output.";
 "idle" = "No file selected";
 "loading" = "Opening file…";
 "seeking" = "Seeking…";
-"fileUnavailable" = "Could not open this audio file.";
-"outputUnavailable" = "Could not start audio output.";
+"fileUnavailable" = "This audio file could not be opened. Check that it is available and supported, or choose it again.";
+"outputUnavailable" = "Playback could not start. Check your audio device and try again.";
 "openAndPlay" = "Open and Play…";
 "previous" = "Previous";
 "next" = "Next";
@@ -49,6 +49,9 @@
 "remove" = "Remove";
 "clear" = "Clear";
 "cancel" = "Cancel";
+"close" = "Close";
+"dialog.error.icon" = "Error";
+"dialog.notice.icon" = "Notification";
 "playlist.summary" = "Tracks: %ld. Duration: %@.";
 "playlist.partialSummary" = "Tracks: %ld. Known duration: %@.";
 "playlist.current" = "Current track: %@";
@@ -60,8 +63,8 @@
 "playlist.exportM3U8" = "Export M3U8…";
 "playlist.exportPLS" = "Export PLS…";
 "playlist.encoding" = "Fallback text encoding for M3U";
-"playlist.unsupported" = "Some paths could not be imported.";
-"playlist.skipped" = "Unsupported paths: %ld.";
+"playlist.unsupported" = "Some entries could not be added.";
+"playlist.skipped" = "Entries skipped: %ld.";
 "playlist.readError" = "Could not read this playlist.";
 "playlist.writeError" = "Could not save this playlist.";
 "playlist.unavailable" = "%@ (Unavailable)";
@@ -126,18 +129,18 @@
 "theme.remove" = "Remove Current Imported Theme…";
 "theme.localRights" = "Choose a local theme you have permission to use.";
 "theme.cacheError" = "Could not update locally stored themes.";
-"theme.missing" = "Missing optional resource: %@";
-"theme.unsupported" = "Skipped unsupported resource: %@";
-"theme.invalidResource" = "Skipped invalid resource: %@";
+"theme.missing" = "Optional file is missing: %@";
+"theme.unsupported" = "This file was skipped: %@";
+"theme.invalidResource" = "This file could not be used: %@";
 "theme.more" = "And %ld more messages.";
 "theme.imported" = "Theme imported";
 "theme.removeConfirm" = "Remove theme “%@”?";
 "theme.removeCache" = "The original archive will remain in place.";
-"theme.encrypted" = "Encrypted theme archives are unsupported.";
-"theme.limit" = "The theme archive exceeds the allowed size or resource limits.";
-"theme.unsafe" = "The archive contains unsafe or duplicate paths.";
-"theme.noResources" = "The archive has no supported, usable theme resources.";
-"theme.corrupt" = "The archive or one of its resources is damaged.";
+"theme.encrypted" = "This skin archive is password protected and cannot be opened.";
+"theme.limit" = "This skin archive is too large or contains too many files.";
+"theme.unsafe" = "Some files in this archive cannot be opened safely.";
+"theme.noResources" = "This archive does not contain a usable skin.";
+"theme.corrupt" = "This skin archive is damaged.";
 "theme.readError" = "Could not read this theme archive.";
 
 "themes.window" = "Skins";
@@ -167,7 +170,7 @@
 "playlist.cancelling" = "Cancelling…";
 
 "themes.modern" = "Modern";
-"theme.modernUnsupported" = "This skin has no supported static Modern player layout.";
+"theme.modernUnsupported" = "MileniAmp cannot use the player design in this skin.";
 "themes.report" = "Report…";
 "themes.report.menu" = "Last Import Report…";
 "themes.report.title" = "Skin Import Report";
@@ -206,8 +209,17 @@
 "about.viewRelease" = "Open GitHub Releases";
 "about.ukraineMessage" = "Russia’s war against Ukraine has displaced families and left civilians in need of urgent help. If you can, donate to Stand by Ukraine to support humanitarian aid.";
 "about.donate" = "Donate to Stand by Ukraine";
-"playlist.cueExport" = "M3U8 and PLS cannot preserve CUE track boundaries. Keep the original CUE sheet to use these tracks elsewhere.";
-"eq.autoGenre" = "Automatic EQ by Album Genre";
+"playlist.cueExport" = "This playlist format cannot keep the track divisions inside one audio file. Keep the original playlist for these tracks.";
+"eq.autoGenre" = "Automatic EQ by Genre";
+"eq.autoSelected" = "Automatic: %@";
+"eq.autoNoMatch" = "Automatic: no matching genre";
+"nowPlaying.title" = "Now Playing";
+"nowPlaying.lyrics" = "Lyrics";
+"nowPlaying.noArtwork" = "No album artwork in this file";
+"nowPlaying.noLyrics" = "No lyrics in this file";
+"nowPlaying.chooseFolder" = "Choose a music folder for album covers and lyrics";
+"nowPlaying.folderHelp" = "Choose your music folder to let MileniAmp read Cover.jpg and lyric files beside your tracks.";
+"nowPlaying.folderError" = "Could not access that music folder. Choose it again.";
 "eq.genre.classical" = "Classical";
 "eq.genre.jazz" = "Jazz";
 "eq.genre.rock" = "Rock";
@@ -233,4 +245,20 @@
 "player.cast.connected" = "Connected. Use MileniAmp’s playback controls.";
 "player.cast.network" = "Allow local network access in System Settings to find devices.";
 "player.cast.failed" = "Could not connect to this Cast device.";
-"castMediaUnavailable" = "Could not send this audio file to the Cast device.";
+"castMediaUnavailable" = "This audio file could not be played on the selected device.";
+
+"audioOutput" = "Local Audio Output";
+"audioOutput.shared" = "System Mixer";
+"audioOutput.matchSampleRate" = "Match Track Sample Rate";
+"audioOutput.exclusive" = "Exclusive PCM (Bit-perfect)";
+"exclusiveFormatUnavailable" = "The selected audio device cannot play in exclusive mode. Choose another device or playback mode.";
+"exclusiveDeviceUnavailable" = "The selected audio device is unavailable for exclusive playback. Close other apps using it or choose another mode.";
+"sampleRateUnavailable" = "The selected audio device cannot play this track in the chosen mode. Try the System Mixer.";
+"exclusiveTrackUnavailable" = "This file cannot be played in exclusive mode. Choose another playback mode.";
+"audioOutput.recovery" = "Choose a Compatible Audio Output";
+"audioOutput.exclusive.short" = "Exclusive output unavailable";
+"audioOutput.rate.short" = "Track sample rate unavailable";
+"audioOutput.play.matchSampleRate" = "Play at Track Sample Rate";
+"audioOutput.play.shared" = "Play Through System Mixer";
+
+"playlist.resetSize" = "Reset Playlist Size";

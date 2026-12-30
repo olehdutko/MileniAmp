@@ -18,10 +18,13 @@ import Testing
     snapshot.volume = 0.25
     snapshot.theme = "plum"
     snapshot.language = "uk"
+    snapshot.localOutputMode = .exclusive
     snapshot.shuffle = true
     snapshot.zoom = 3
     snapshot.glassScale = 0.625
     snapshot.glassPlaylistSize = CGSize(width: 812, height: 392)
+    snapshot.nowPlayingFolderBookmark = Data([1, 2, 3, 4])
+    snapshot.windows["nowPlaying"] = .init(frame: CGRect(x: 770, y: 0, width: 450, height: 800), visible: true)
     snapshot.windows["playlist"] = .init(frame: CGRect(x: 200, y: 0, width: 450, height: 250), visible: true,
                                           manuallyPlaced: true, glassAttachment: .init(target: .equalizer, side: .below))
 

@@ -261,6 +261,7 @@ final class TrackMetadataIndex {
 
     func genrePreset(for entry: QueueEntry, in queue: [QueueEntry]) -> GenreEQPreset? {
         let activeTags = tags(for: entry)
+        if let preset = activeTags.details["genre"].flatMap(GenreEQPreset.matching) { return preset }
         let activeFolder = entry.url.deletingLastPathComponent()
         let activeArtist = activeTags.details["album artist"] ?? activeTags.artist
         for candidate in queue {
@@ -272,7 +273,7 @@ final class TrackMetadataIndex {
             guard sameFolder || sameTaggedAlbum else { continue }
             if let preset = tags.details["genre"].flatMap(GenreEQPreset.matching) { return preset }
         }
-        return activeTags.details["genre"].flatMap(GenreEQPreset.matching)
+        return nil
     }
 
     func playerTitle(for entry: QueueEntry) -> String? {
