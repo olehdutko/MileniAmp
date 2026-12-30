@@ -139,6 +139,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var themeID = "glass"
     private var autosave: SessionAutosave?
     private var loadedSession = SavedSession()
+    private var hasRestoredSession = false
     private var observedSession: SavedSession?
     private var sessionWarning: String?
     private var presentedSessionWarnings = Set<String>()
@@ -237,8 +238,8 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panels.onScaleChange = { [weak self] in self?.updateZoomMenu() }
         makeMenus()
         makeWindow()
-        if loadedSession.windows["playlist"]?.visible == true { togglePlaylist() }
-        if loadedSession.windows["equalizer"]?.visible == true { toggleEqualizer() }
+        if !hasRestoredSession || loadedSession.windows["playlist"]?.visible == true { togglePlaylist() }
+        if !hasRestoredSession || loadedSession.windows["equalizer"]?.visible == true { toggleEqualizer() }
         panels.layoutDefaultPanels()
         if loadedSession.windows["nowPlaying"]?.visible != false { toggleNowPlaying() }
         window?.makeKeyAndOrderFront(nil)
@@ -400,7 +401,9 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             themeLibrary = try? ThemeLibrary(location: appSupport.appendingPathComponent("Themes/manifest-v1.json"))
             let store = SessionStore(file: appSupport.appendingPathComponent("state-v1.json"))
             switch try store.load() {
-            case let .restored(session): loadedSession = session
+            case let .restored(session):
+                loadedSession = session
+                hasRestoredSession = true
             case .missing: break
             case .recovered: sessionWarning = "session.recovered"
             }

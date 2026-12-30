@@ -4,6 +4,35 @@ import XCTest
 
 @MainActor
 final class RetroAmpUITests: XCTestCase {
+    func testFreshLaunchOpensEqualizerAndPlaylistAndPreservesClosedPanels() throws {
+        let directory = try makeSessionDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let app = launch(directory: directory, language: "en")
+        defer { app.terminate() }
+        let equalizer = app.windows["Equalizer"]
+        let playlist = app.windows["Playlist"]
+        XCTAssertTrue(equalizer.waitForExistence(timeout: 5))
+        XCTAssertTrue(playlist.waitForExistence(timeout: 5))
+
+        equalizer.buttons["glass.close"].click()
+        playlist.buttons["glass.close"].click()
+        XCTAssertTrue(equalizer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(playlist.waitForNonExistence(timeout: 5))
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
+
+        let session = directory.appendingPathComponent("state-v1.json")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: session)) as? [String: Any])
+        let windows = try XCTUnwrap(saved["windows"] as? [String: [String: Any]])
+        XCTAssertEqual(windows["equalizer"]?["visible"] as? Bool, false)
+        XCTAssertEqual(windows["playlist"]?["visible"] as? Bool, false)
+
+        app.launch()
+        XCTAssertTrue(app.windows["MileniAmp"].waitForExistence(timeout: 5))
+        XCTAssertFalse(equalizer.exists)
+        XCTAssertFalse(playlist.exists)
+    }
+
     func testViewMenuResetsPlaylistSizeAndPersistsDefault() throws {
         let directory = try makeSessionDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -11,7 +40,6 @@ final class RetroAmpUITests: XCTestCase {
         defer { app.terminate() }
         let player = app.windows["MileniAmp"]
         XCTAssertTrue(player.waitForExistence(timeout: 5))
-        player.buttons["player.playlist"].click()
         XCTAssertTrue(app.windows["Playlist"].waitForExistence(timeout: 5))
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
@@ -57,8 +85,6 @@ final class RetroAmpUITests: XCTestCase {
         defer { app.terminate() }
         let player = app.windows["MileniAmp"]
         XCTAssertTrue(player.waitForExistence(timeout: 5))
-        player.buttons["player.equalizer"].click()
-        player.buttons["player.playlist"].click()
         XCTAssertTrue(app.windows["Equalizer"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.windows["Playlist"].waitForExistence(timeout: 5))
         app.typeKey("q", modifierFlags: .command)
@@ -221,7 +247,6 @@ final class RetroAmpUITests: XCTestCase {
 
         let app = launch(directory: directory, language: "en", openFile: file)
         defer { app.terminate() }
-        app.typeKey("e", modifierFlags: .command)
         let preset = app.windows["Equalizer"].popUpButtons["eq.preset"]
         XCTAssertTrue(preset.waitForExistence(timeout: 5))
         let selected = XCTNSPredicateExpectation(
@@ -236,7 +261,6 @@ final class RetroAmpUITests: XCTestCase {
         let metal = try makeTaggedMP3(in: directory, name: "metal", genre: "Post-Black Metal")
         let app = launch(directory: directory, language: "en", openFiles: [pop, metal])
         defer { app.terminate() }
-        app.typeKey("e", modifierFlags: .command)
         let preset = app.windows["Equalizer"].popUpButtons["eq.preset"]
         XCTAssertTrue(preset.waitForExistence(timeout: 5))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
@@ -335,13 +359,17 @@ final class RetroAmpUITests: XCTestCase {
         shuffle.click()
         XCTAssertEqual(shuffle.value as? Int, 0)
 
-        // Exercise the keyboard routes through the actual menu and window system.
+        // Exercise closing and reopening through the keyboard route.
+        app.typeKey("l", modifierFlags: .command)
+        XCTAssertTrue(app.windows["Playlist"].waitForNonExistence(timeout: 5))
         app.typeKey("l", modifierFlags: .command)
         let playlist = app.windows["Playlist"]
         XCTAssertTrue(playlist.waitForExistence(timeout: 5))
         XCTAssertTrue(playlist.tables["playlist.table"].exists)
         XCTAssertTrue(playlist.buttons["playlist.add"].isHittable)
 
+        app.typeKey("e", modifierFlags: .command)
+        XCTAssertTrue(app.windows["Equalizer"].waitForNonExistence(timeout: 5))
         app.typeKey("e", modifierFlags: .command)
         let eq = app.windows["Equalizer"]
         XCTAssertTrue(eq.waitForExistence(timeout: 5))
@@ -351,8 +379,8 @@ final class RetroAmpUITests: XCTestCase {
         XCTAssertEqual(eq.frame.height, playlist.frame.height, accuracy: 1)
         XCTAssertEqual(player.frame.minX, eq.frame.minX, accuracy: 1)
         XCTAssertEqual(eq.frame.minX, playlist.frame.minX, accuracy: 1)
-        XCTAssertEqual(player.frame.maxY, eq.frame.minY, accuracy: 1)
-        XCTAssertEqual(eq.frame.maxY, playlist.frame.minY, accuracy: 1)
+        XCTAssertEqual(eq.frame.minY - player.frame.maxY, 4, accuracy: 1)
+        XCTAssertEqual(playlist.frame.minY - eq.frame.maxY, 4, accuracy: 1)
         XCTAssertTrue(playlist.popUpButtons["Playlists"].exists)
         XCTAssertTrue(player.buttons["glass.minimize"].exists)
         XCTAssertFalse(eq.buttons["glass.minimize"].exists)
@@ -424,9 +452,10 @@ final class RetroAmpUITests: XCTestCase {
         let mini = app.windows["Mini Player"]
         XCTAssertTrue(full.waitForExistence(timeout: 5))
         XCTAssertTrue(information.waitForExistence(timeout: 5))
-        full.buttons["player.equalizer"].click()
         XCTAssertTrue(equalizer.waitForExistence(timeout: 5))
-        XCTAssertFalse(playlist.exists)
+        XCTAssertTrue(playlist.waitForExistence(timeout: 5))
+        playlist.buttons["glass.close"].click()
+        XCTAssertTrue(playlist.waitForNonExistence(timeout: 5))
 
         app.typeKey("m", modifierFlags: [.command, .shift])
         XCTAssertTrue(mini.waitForExistence(timeout: 5))
@@ -460,9 +489,7 @@ final class RetroAmpUITests: XCTestCase {
         let equalizer = app.windows["Equalizer"]
         XCTAssertTrue(player.waitForExistence(timeout: 5))
         XCTAssertTrue(app.menuBars.menuBarItems["MileniAmp"].exists)
-        player.buttons["player.playlist"].click()
         XCTAssertTrue(playlist.waitForExistence(timeout: 5))
-        player.buttons["player.equalizer"].click()
         XCTAssertTrue(equalizer.waitForExistence(timeout: 5))
 
         equalizer.buttons["glass.close"].click()
@@ -492,7 +519,6 @@ final class RetroAmpUITests: XCTestCase {
         XCTAssertTrue(player.waitForExistence(timeout: 5))
         XCTAssertEqual(player.buttons["player.open"].label, "Відкрити файл…")
 
-        player.buttons["player.playlist"].click()
         XCTAssertTrue(app.windows["Плейлист"].waitForExistence(timeout: 5))
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
@@ -542,7 +568,6 @@ final class RetroAmpUITests: XCTestCase {
         defer { app.terminate() }
         let showPlaylist = app.windows["MileniAmp"].buttons["player.playlist"]
         XCTAssertTrue(showPlaylist.waitForExistence(timeout: 5))
-        showPlaylist.click()
         let playlist = app.windows["Playlist"]
         XCTAssertTrue(playlist.waitForExistence(timeout: 5))
         let files = playlist.menuButtons["playlist.files"]
