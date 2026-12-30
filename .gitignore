@@ -4,9 +4,7 @@
 build/
 DerivedData/
 xcuserdata/
-/Skins/*
-!/Skins/README.md
-!/Skins/Skin the Library.wsz
+
 
 # Local development documentation and work logs.
 /AGENTS.md
