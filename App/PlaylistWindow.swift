@@ -593,11 +593,9 @@ final class PlaylistWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             )
             values.removeValue(forKey: "approximate duration in seconds")
         }
-        let leading = ["artist", "album", "title"]
-        let keys = leading + values.keys.filter { !leading.contains($0) }.sorted()
+        let rows = PlaylistMetadataPresentation.rows(from: values)
         let text = NSMutableAttributedString()
-        for key in keys {
-            guard let value = values[key] else { continue }
+        for (key, value) in rows {
             if text.length > 0 { text.append(NSAttributedString(string: "\n")) }
             let lookup = "playlist.metadata." + key.replacingOccurrences(of: " ", with: ".")
             let translation = localized(lookup)
