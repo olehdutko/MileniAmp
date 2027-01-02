@@ -38,6 +38,7 @@ MileniAmp працює з локальною музичною колекцією
 - **Панелі та метадані.** Плеєр, еквалайзер, плейлист і секція «Зараз грає» примагнічуються та можуть рухатися разом. Секція показує локальну обкладинку альбому й текст пісні.
 - **Робота з колекцією.** CUE дає змогу відтворювати треки з одного аудіофайлу, для сумісних треків доступна підготовка безшовного переходу. Є автоплейлисти з папок і додавання файлів через Finder.
 - **Трансляція.** Підтримуються AirPlay і Google Cast; чергою можна керувати в MileniAmp.
+- **Bandcamp.** Вікно **Файл → Bandcamp…** відкриває вашу власну колекцію через Subsonic API Bandcamp (бета): перегляд, пошук, відтворення й додавання в плейлист.
 
 ### Обкладинка альбому й текст пісні
 
@@ -120,7 +121,13 @@ MileniAmp працює з локальною музичною колекцією
 ### Збереження, доступність і приватність
 
 - Черга, позиція, вибраний скін, розміри й видимість вікон, режими відтворення та налаштування EQ зберігаються локально. Відтворення після запуску не починається автоматично. Для вибраних файлів зберігається доступ між запусками. Недоступні файли з зовнішніх дисків або NAS не видаляються з черги; їх можна вибрати повторно.
-- Помилки й інформаційні повідомлення з’являються українською або англійською в діалогах із піктограмою та кнопкою закриття. Елементи керування мають підписи для VoiceOver і підтримують клавіатуру. Телеметрії немає; доступ до локальної мережі використовується для Cast, а перевірка оновлень запускається вручну.
+- Помилки й інформаційні повідомлення з’являються українською або англійською в діалогах із піктограмою та кнопкою закриття. Елементи керування мають підписи для VoiceOver і підтримують клавіатуру. Телеметрії немає; доступ до локальної мережі використовується для Cast, перевірка оновлень запускається вручну, а звернення до Bandcamp відбуваються лише після входу у вікні Bandcamp.
+
+### Bandcamp
+
+Bandcamp у липні 2026 року додав бета-підтримку Subsonic API для власної колекції фана; офіційний API на bandcamp.com/developer призначений лише лейблам і не використовується. Згенеруйте ім’я користувача та пароль у Bandcamp: **Налаштування фана → Subsonic**, потім у MileniAmp виберіть **Файл → Bandcamp…** і натисніть **Підключити**. Дані зберігаються в Keychain; **Відключити** видаляє їх.
+
+Вікно показує колекцію альбомами з розкриттям у треки, пошук і кнопки **Відтворити** та **Додати в плейлист**. Вибрані треки завантажуються в локальний кеш (до 2 ГБ, найстаріші витісняються; **Очистити кеш** видаляє все) і далі поводяться як звичайні файли: EQ, візуалізація, трансляція. Зʼєднання лише HTTPS, без cookie й телеметрії; запити виконуються тільки після ваших дій у цьому вікні. Бета Bandcamp може працювати повільно на великих колекціях.
 
 ### Швидкі клавіші
 
@@ -148,6 +155,7 @@ MileniAmp works with a local music collection without requiring an account. The 
 - **Panels and metadata.** The player, equalizer, playlist, and Now Playing panel can dock and move together. Now Playing shows local album artwork and lyrics.
 - **Music collection.** CUE provides access to tracks within one audio file, and compatible tracks can be prepared for gapless playback. Folder playlists and Finder integration help organize files.
 - **Casting.** AirPlay and Google Cast are supported, with queue controls in MileniAmp.
+- **Bandcamp.** **File → Bandcamp…** opens your own collection through Bandcamp's Subsonic API (beta): browse, search, play, or add to the playlist.
 
 ### Album artwork and lyrics
 
@@ -230,7 +238,13 @@ Manage the queue, seek, and adjust Cast stream volume in MileniAmp. Use the same
 ### Persistence, accessibility, and privacy
 
 - The queue, position, selected skin, window size and visibility, playback modes, and EQ settings are stored locally. Playback never starts automatically after launch. Access to selected files is remembered across launches. Unavailable files on external drives or NAS remain in the queue and can be located again.
-- Errors and notices appear in Ukrainian or English dialogs with an icon and a Close button. Controls have VoiceOver labels and keyboard support. There is no telemetry; local network access is used for Cast, and update checks are manual.
+- Errors and notices appear in Ukrainian or English dialogs with an icon and a Close button. Controls have VoiceOver labels and keyboard support. There is no telemetry; local network access is used for Cast, update checks are manual, and Bandcamp is contacted only after you sign in from the Bandcamp window.
+
+### Bandcamp
+
+In July 2026 Bandcamp added beta Subsonic API support for a fan's own collection; the official API at bandcamp.com/developer is for labels only and is not used. Generate a username and password in Bandcamp under **Fan Settings → Subsonic**, then choose **File → Bandcamp…** in MileniAmp and click **Connect**. The login is stored in the Keychain; **Disconnect** removes it.
+
+The window lists the collection by album (expandable into tracks), offers search, and has **Play** and **Add to Playlist** buttons. Chosen tracks are downloaded into a local cache (up to 2 GB, oldest evicted; **Clear Cache** removes everything) and then behave like ordinary files: EQ, visualization, casting. Connections are HTTPS-only, with no cookies or telemetry, and requests are made only after your actions in that window. Bandcamp's beta can be slow on large collections.
 
 ### Keyboard shortcuts
 
