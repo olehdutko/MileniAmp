@@ -262,9 +262,9 @@
 
 "bandcamp.menu" = "Bandcamp…";
 "bandcamp.window" = "Bandcamp";
-"bandcamp.username" = "Ім’я користувача";
-"bandcamp.password" = "Пароль";
-"bandcamp.hint" = "Працює з вашою власною колекцією Bandcamp через Subsonic (бета). Згенеруйте ім’я та пароль у Bandcamp: Налаштування фана → Subsonic. Вибрані треки кешуються локально для відтворення.";
+"bandcamp.username" = "Логін Subsonic";
+"bandcamp.password" = "Пароль Subsonic";
+"bandcamp.hint" = "Як отримати логін і пароль:\n1. Увійдіть у Bandcamp у браузері.\n2. Відкрийте Settings (налаштування) і виберіть вкладку Fan.\n3. Прокрутіть до розділу Subsonic і натисніть Generate.\n4. Скопіюйте згенеровані Username і Password у поля вище. Це не email і не пароль вашого акаунта Bandcamp.\nУ Bandcamp можна натиснути Regenerate; тоді старі дані перестануть діяти.";
 "bandcamp.connect" = "Підключити";
 "bandcamp.disconnect" = "Відключити";
 "bandcamp.search" = "Пошук у колекції";
@@ -282,7 +282,7 @@
 "bandcamp.status.ready" = "Готово треків: %d.";
 "bandcamp.status.cancelled" = "Скасовано.";
 "bandcamp.status.cacheCleared" = "Кеш Bandcamp очищено.";
-"bandcamp.error.missing" = "Введіть ім’я та пароль із налаштувань фана Bandcamp.";
+"bandcamp.error.missing" = "Введіть логін і пароль Subsonic, згенеровані в Bandcamp: Settings → Fan → Subsonic.";
 "bandcamp.error.auth" = "Bandcamp відхилив ім’я користувача або пароль.";
 "bandcamp.error.insecure" = "Адреса сервера Bandcamp має використовувати HTTPS.";
 "bandcamp.error.response" = "Bandcamp повернув несподівану відповідь.";
@@ -290,4 +290,6 @@
 "bandcamp.error.server" = "Помилка Bandcamp %d: %@";
 "bandcamp.error.network" = "Не вдалося зв’язатися з Bandcamp. Перевірте мережу.";
 "bandcamp.error.unknown" = "Запит до Bandcamp не вдався.";
-"bandcamp.error.serverDown" = "Сервер Subsonic Bandcamp (бета) повернув помилку HTTP %d. Переконайтеся, що Subsonic увімкнено в налаштуваннях фана Bandcamp, або спробуйте пізніше.";
+"bandcamp.error.serverDown" = "Сервер Subsonic Bandcamp (бета) повернув помилку HTTP %d. Перевірте, що введено логін і пароль, згенеровані в Settings → Fan → Subsonic (а не email і пароль акаунта), або спробуйте пізніше.";
+"bandcamp.hint.connected" = "Ваша власна колекція Bandcamp через Subsonic (бета). Вибрані треки кешуються локально для відтворення.";
+"bandcamp.openSettings" = "Відкрити налаштування Bandcamp…";

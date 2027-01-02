@@ -37,6 +37,8 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     private let clearButton = NSButton()
     private let cancelButton = NSButton()
     private let spinner = NSProgressIndicator()
+    private let hint = NSTextField(wrappingLabelWithString: "")
+    private let settingsButton = NSButton()
 
     private var client: SubsonicClient?
     private var roots: [Node] = []
@@ -48,12 +50,12 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     init(store: any BandcampCredentialStore = KeychainCredentialStore(), cache: BandcampCache) {
         self.store = store
         self.cache = cache
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 460),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 560),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = localized("bandcamp.window")
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 460, height: 360)
+        window.contentMinSize = NSSize(width: 480, height: 460)
         window.setFrameAutosaveName("BandcampWindow")
         window.center()
         build(in: window)
@@ -86,9 +88,14 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         credentials.distribution = .fill
         username.widthAnchor.constraint(equalTo: password.widthAnchor).isActive = true
 
-        let hint = NSTextField(wrappingLabelWithString: localized("bandcamp.hint"))
         hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         hint.textColor = .secondaryLabelColor
+        hint.setAccessibilityIdentifier("bandcamp.hint")
+        configure(settingsButton, "bandcamp.openSettings", #selector(openSettingsClicked))
+        let guide = NSStackView(views: [hint, settingsButton])
+        guide.orientation = .vertical
+        guide.alignment = .leading
+        guide.spacing = 6
 
         search.placeholderString = localized("bandcamp.search")
         search.sendsWholeSearchString = true
@@ -136,16 +143,17 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         let statusRow = NSStackView(views: [spinner, status])
         statusRow.spacing = 6
 
-        let root = NSStackView(views: [credentials, hint, search, scroll, actions, statusRow])
+        let root = NSStackView(views: [credentials, guide, search, scroll, actions, statusRow])
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 10
         root.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
         root.translatesAutoresizingMaskIntoConstraints = false
-        for row in [credentials, hint, search, scroll, actions, statusRow] {
+        for row in [credentials, guide, search, scroll, actions, statusRow] {
             row.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -28).isActive = true
         }
-        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        hint.widthAnchor.constraint(equalTo: guide.widthAnchor).isActive = true
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         let content = NSView()
         content.addSubview(root)
         window.contentView = content
@@ -177,6 +185,8 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     private func updateControls() {
         let signedIn = client != nil
         let hasSelection = !outline.selectedRowIndexes.isEmpty
+        hint.stringValue = localized(signedIn ? "bandcamp.hint.connected" : "bandcamp.hint")
+        settingsButton.isHidden = signedIn
         connectButton.title = localized(signedIn ? "bandcamp.disconnect" : "bandcamp.connect")
         connectButton.isEnabled = !isBusy || signedIn
         username.isEnabled = !signedIn
@@ -224,6 +234,12 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     }
 
     // MARK: - Actions
+
+    @objc private func openSettingsClicked() {
+        NSWorkspace.shared.open(Self.fanSettingsURL)
+    }
+
+    private static let fanSettingsURL = URL(string: "https://bandcamp.com/settings?pane=fan")!
 
     @objc private func connectClicked() {
         if client != nil { disconnect() } else { connect() }
