@@ -67,8 +67,10 @@ public struct SubsonicClient: Sendable {
         return BandcampSearchResult(albums: payload.album ?? [], songs: payload.song ?? [])
     }
 
+    /// Bandcamp's beta does not implement `download` (it answers HTTP 200 + "bad version"); `stream` works.
     public func download(_ song: BandcampSong, to destination: URL) async throws {
-        let request = try makeRequest("download", [.init(name: "id", value: song.id)], tokenAuth: true)
+        let request = try makeRequest("stream", [.init(name: "id", value: song.id), .init(name: "format", value: "raw")],
+                                      tokenAuth: true)
         try await transport.download(for: request, to: destination)
     }
 

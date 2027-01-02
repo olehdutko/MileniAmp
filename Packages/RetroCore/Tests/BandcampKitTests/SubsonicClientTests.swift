@@ -137,3 +137,49 @@ final class SubsonicClientTests: XCTestCase {
         XCTAssertEqual(BandcampSong(id: "1", title: "t", suffix: "M4A").fileExtension, "m4a")
     }
 }
+
+final class URLSessionTransportTests: XCTestCase {
+    final class StubProtocol: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var contentType = "audio/mpeg"
+        nonisolated(unsafe) static var body = Data()
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                           headerFields: ["Content-Type": Self.contentType])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Self.body)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
+    private func transport() -> URLSessionTransport {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        return URLSessionTransport(session: URLSession(configuration: configuration))
+    }
+
+    func testJSONBodyWithStatus200IsRejectedAsNotAudio() async {
+        StubProtocol.contentType = "application/json; charset=UTF-8"
+        StubProtocol.body = Data(#"{"error":true,"error_message":"bad version"}"#.utf8)
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("bc-\(UUID().uuidString).mp3")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        do {
+            try await transport().download(for: URLRequest(url: URL(string: "https://bandcamp.com/x")!), to: destination)
+            XCTFail("expected rejection")
+        } catch {
+            XCTAssertEqual(error as? SubsonicError, .invalidResponse)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testAudioBodyIsStored() async throws {
+        StubProtocol.contentType = "audio/mpeg"
+        StubProtocol.body = Data([0xFF, 0xFB, 0x90, 0x44])
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("bc-\(UUID().uuidString).mp3")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try await transport().download(for: URLRequest(url: URL(string: "https://bandcamp.com/x")!), to: destination)
+        XCTAssertEqual(try Data(contentsOf: destination), Data([0xFF, 0xFB, 0x90, 0x44]))
+    }
+}
