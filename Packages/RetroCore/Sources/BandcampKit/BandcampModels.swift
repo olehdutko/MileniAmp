@@ -31,17 +31,20 @@ public struct BandcampSong: Identifiable, Equatable, Sendable, Decodable {
     public let title: String
     public let artist: String?
     public let album: String?
+    public let albumId: String?
     public let track: Int?
     public let discNumber: Int?
     public let duration: TimeInterval?
     public let suffix: String?
 
-    public init(id: String, title: String, artist: String? = nil, album: String? = nil, track: Int? = nil,
+    public init(id: String, title: String, artist: String? = nil, album: String? = nil, albumId: String? = nil,
+                track: Int? = nil,
                 discNumber: Int? = nil, duration: TimeInterval? = nil, suffix: String? = nil) {
         self.id = id
         self.title = title
         self.artist = artist
         self.album = album
+        self.albumId = albumId
         self.track = track
         self.discNumber = discNumber
         self.duration = duration
