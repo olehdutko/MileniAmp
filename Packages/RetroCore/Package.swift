@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "AudioKit", targets: ["AudioKit"]),
+        .library(name: "BandcampKit", targets: ["BandcampKit"]),
         .library(name: "PlayerDomain", targets: ["PlayerDomain"]),
         .library(name: "ThemeKit", targets: ["ThemeKit"]),
         .library(name: "StorageKit", targets: ["StorageKit"])
@@ -18,11 +19,13 @@ let package = Package(
         .target(name: "AudioMeter"),
         .target(name: "AudioKit", dependencies: ["PlayerDomain", "AudioMeter", "SwiftCast"]),
         .target(name: "PlayerDomain"),
+        .target(name: "BandcampKit"),
         .target(name: "ThemeKit", dependencies: [.product(name: "ZIPFoundation", package: "ZIPFoundation")]),
         .target(name: "StorageKit", dependencies: ["AudioKit", "PlayerDomain"]),
         .testTarget(name: "StorageKitTests", dependencies: ["StorageKit", "PlayerDomain"]),
         .testTarget(name: "ThemeKitTests", dependencies: ["ThemeKit", .product(name: "ZIPFoundation", package: "ZIPFoundation")]),
         .testTarget(name: "PlayerDomainTests", dependencies: ["PlayerDomain"]),
+        .testTarget(name: "BandcampKitTests", dependencies: ["BandcampKit"]),
         .testTarget(
             name: "AudioKitTests", dependencies: ["AudioKit", "PlayerDomain"], path: "Tests/AudioKit",
             resources: [.copy("Fixtures")]

@@ -1,6 +1,7 @@
 import AppKit
 import AVKit
 import AudioKit
+import BandcampKit
 import PlayerDomain
 import StorageKit
 import ThemeKit
@@ -146,6 +147,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var isReadyToSave = false
     private var themeMenu: NSMenu?
     private var themeWindow: ThemeWindow?
+    private var bandcampWindow: BandcampWindow?
     private var aboutWindow: AboutWindow?
     private var foundationLogoURL: URL?
     private var themeLibrary: ThemeLibrary?
@@ -583,6 +585,7 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let openAndPlay = menuItem("openAndPlay", action: #selector(chooseAndPlay), key: "o")
         openAndPlay.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(openAndPlay)
+        fileMenu.addItem(menuItem("bandcamp.menu", action: #selector(showBandcamp), key: ""))
         let folderItem = NSMenuItem(title: localized("folders.title"), action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: folderItem.title)
         folderMenu = submenu
@@ -1190,6 +1193,21 @@ final class RetroAmpApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             $0.append(entries)
             return $0.open(first.id, autoplay: autoplay)
         }
+    }
+
+    @objc private func showBandcamp() {
+        if bandcampWindow == nil {
+            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            let browser = BandcampWindow(cache: BandcampCache(directory: caches.appendingPathComponent("Bandcamp")))
+            browser.onDeliver = { [weak self] urls, autoplay in
+                guard let self else { return }
+                if self.playlist?.window?.isVisible != true { self.togglePlaylist() }
+                self.playlist?.importFiles(urls, opening: autoplay ? true : nil)
+            }
+            bandcampWindow = browser
+        }
+        bandcampWindow?.showWindow(nil)
     }
 
     @objc private func togglePlayback() {

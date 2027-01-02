@@ -259,3 +259,34 @@
 "audioOutput.play.shared" = "Play Through System Mixer";
 
 "playlist.resetSize" = "Reset Playlist Size";
+
+"bandcamp.menu" = "Bandcamp…";
+"bandcamp.window" = "Bandcamp";
+"bandcamp.username" = "Username";
+"bandcamp.password" = "Password";
+"bandcamp.hint" = "Uses your own Bandcamp collection via Subsonic (beta). Generate the username and password in Bandcamp Fan Settings → Subsonic. Chosen tracks are cached locally for playback.";
+"bandcamp.connect" = "Connect";
+"bandcamp.disconnect" = "Disconnect";
+"bandcamp.search" = "Search your collection";
+"bandcamp.play" = "Play";
+"bandcamp.add" = "Add to Playlist";
+"bandcamp.more" = "Load More";
+"bandcamp.clearCache" = "Clear Cache";
+"bandcamp.cancel" = "Cancel";
+"bandcamp.status.signedOut" = "Signed out. Saved credentials were removed.";
+"bandcamp.status.connecting" = "Connecting to Bandcamp…";
+"bandcamp.status.loading" = "Loading…";
+"bandcamp.status.albums" = "%d albums loaded.";
+"bandcamp.status.results" = "%d results.";
+"bandcamp.status.downloading" = "Downloading %d of %d: %@";
+"bandcamp.status.ready" = "%d tracks ready.";
+"bandcamp.status.cancelled" = "Cancelled.";
+"bandcamp.status.cacheCleared" = "Bandcamp cache cleared.";
+"bandcamp.error.missing" = "Enter the username and password from Bandcamp Fan Settings.";
+"bandcamp.error.auth" = "Bandcamp rejected the username or password.";
+"bandcamp.error.insecure" = "The Bandcamp server address must use HTTPS.";
+"bandcamp.error.response" = "Bandcamp returned an unexpected response.";
+"bandcamp.error.http" = "Bandcamp answered with HTTP status %d.";
+"bandcamp.error.server" = "Bandcamp error %d: %@";
+"bandcamp.error.network" = "Could not reach Bandcamp. Check the network connection.";
+"bandcamp.error.unknown" = "The Bandcamp request failed.";
