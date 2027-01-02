@@ -293,3 +293,6 @@
 "bandcamp.error.serverDown" = "Сервер Subsonic Bandcamp (бета) повернув помилку HTTP %d. Перевірте, що введено логін і пароль, згенеровані в Settings → Fan → Subsonic (а не email і пароль акаунта), або спробуйте пізніше.";
 "bandcamp.hint.connected" = "Ваша власна колекція Bandcamp через Subsonic (бета). Вибрані треки кешуються локально для відтворення.";
 "bandcamp.openSettings" = "Відкрити налаштування Bandcamp…";
+"bandcamp.forget" = "Забути збережені дані";
+"bandcamp.status.disconnected" = "Відключено. Логін і пароль лишаються в Keychain; натисніть «Підключити», щоб увійти знову.";
+"bandcamp.status.forgotten" = "Збережені дані Bandcamp видалено з Keychain.";

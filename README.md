@@ -125,7 +125,7 @@ MileniAmp працює з локальною музичною колекцією
 
 ### Bandcamp
 
-Bandcamp у липні 2026 року додав бета-підтримку Subsonic API для власної колекції фана; офіційний API на bandcamp.com/developer призначений лише лейблам і не використовується. Згенеруйте ім’я користувача та пароль у Bandcamp: **Налаштування фана → Subsonic**, потім у MileniAmp виберіть **Файл → Bandcamp…** і натисніть **Підключити**. Дані зберігаються в Keychain; **Відключити** видаляє їх.
+Bandcamp у липні 2026 року додав бета-підтримку Subsonic API для власної колекції фана; офіційний API на bandcamp.com/developer призначений лише лейблам і не використовується. Згенеруйте ім’я користувача та пароль у Bandcamp: **Налаштування фана → Subsonic**, потім у MileniAmp виберіть **Файл → Bandcamp…** і натисніть **Підключити**. Дані зберігаються в Keychain: **Відключити** лише завершує сеанс, а наступне **Підключити** не вимагає повторного введення; **Забути збережені дані** видаляє їх. Після ручного відключення застосунок не підключається сам.
 
 Вікно показує колекцію альбомами з розкриттям у треки, пошук і кнопки **Відтворити** та **Додати в плейлист**. Вибрані треки завантажуються в локальний кеш (до 2 ГБ, найстаріші витісняються; **Очистити кеш** видаляє все) і далі поводяться як звичайні файли: EQ, візуалізація, трансляція. Зʼєднання лише HTTPS, без cookie й телеметрії; запити виконуються тільки після ваших дій у цьому вікні. Бета Bandcamp може працювати повільно на великих колекціях.
 
@@ -242,7 +242,7 @@ Manage the queue, seek, and adjust Cast stream volume in MileniAmp. Use the same
 
 ### Bandcamp
 
-In July 2026 Bandcamp added beta Subsonic API support for a fan's own collection; the official API at bandcamp.com/developer is for labels only and is not used. Generate a username and password in Bandcamp under **Fan Settings → Subsonic**, then choose **File → Bandcamp…** in MileniAmp and click **Connect**. The login is stored in the Keychain; **Disconnect** removes it.
+In July 2026 Bandcamp added beta Subsonic API support for a fan's own collection; the official API at bandcamp.com/developer is for labels only and is not used. Generate a username and password in Bandcamp under **Fan Settings → Subsonic**, then choose **File → Bandcamp…** in MileniAmp and click **Connect**. The login is stored in the Keychain: **Disconnect** only ends the session and **Connect** needs no retyping; **Forget Saved Login** removes it. After a manual disconnect the app does not reconnect on its own.
 
 The window lists the collection by album (expandable into tracks), offers search, and has **Play** and **Add to Playlist** buttons. Chosen tracks are downloaded into a local cache (up to 2 GB, oldest evicted; **Clear Cache** removes everything) and then behave like ordinary files: EQ, visualization, casting. Connections are HTTPS-only, with no cookies or telemetry, and requests are made only after your actions in that window. Bandcamp's beta can be slow on large collections.
 

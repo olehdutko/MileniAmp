@@ -293,3 +293,6 @@
 "bandcamp.error.serverDown" = "Bandcamp's Subsonic server (beta) failed with HTTP %d. Check that you entered the username and password generated in Settings → Fan → Subsonic (not your account email and password), or try again later.";
 "bandcamp.hint.connected" = "Your own Bandcamp collection via Subsonic (beta). Chosen tracks are cached locally for playback.";
 "bandcamp.openSettings" = "Open Bandcamp Settings…";
+"bandcamp.forget" = "Forget Saved Login";
+"bandcamp.status.disconnected" = "Disconnected. Your login stays saved in the Keychain; click Connect to sign in again.";
+"bandcamp.status.forgotten" = "Saved Bandcamp login removed from the Keychain.";
