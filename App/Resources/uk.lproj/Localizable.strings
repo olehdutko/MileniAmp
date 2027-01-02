@@ -290,3 +290,4 @@
 "bandcamp.error.server" = "Помилка Bandcamp %d: %@";
 "bandcamp.error.network" = "Не вдалося зв’язатися з Bandcamp. Перевірте мережу.";
 "bandcamp.error.unknown" = "Запит до Bandcamp не вдався.";
+"bandcamp.error.serverDown" = "Сервер Subsonic Bandcamp (бета) повернув помилку HTTP %d. Переконайтеся, що Subsonic увімкнено в налаштуваннях фана Bandcamp, або спробуйте пізніше.";
