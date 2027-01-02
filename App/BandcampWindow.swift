@@ -199,6 +199,7 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         case SubsonicError.authenticationFailed: return localized("bandcamp.error.auth")
         case SubsonicError.insecureServer: return localized("bandcamp.error.insecure")
         case SubsonicError.invalidResponse: return localized("bandcamp.error.response")
+        case let SubsonicError.http(code) where code >= 500: return String(format: localized("bandcamp.error.serverDown"), code)
         case let SubsonicError.http(code): return String(format: localized("bandcamp.error.http"), code)
         case let SubsonicError.server(code, text): return String(format: localized("bandcamp.error.server"), code, text)
         case is URLError: return localized("bandcamp.error.network")
@@ -239,10 +240,12 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         setStatus(localized("bandcamp.status.connecting"))
         run { [weak self] in
             guard let self else { return }
+            // Bandcamp's ping answers 200 for any credentials, so sign-in counts only
+            // after a real collection request succeeds.
             try await candidate.ping()
+            try await self.loadAlbums(reset: true, using: candidate)
             try? self.store.save(.init(username: login, password: secret))
             self.client = candidate
-            try await self.loadAlbums(reset: true)
         }
     }
 
@@ -259,8 +262,8 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         updateControls()
     }
 
-    private func loadAlbums(reset: Bool) async throws {
-        guard let client else { return }
+    private func loadAlbums(reset: Bool, using signingIn: SubsonicClient? = nil) async throws {
+        guard let client = signingIn ?? self.client else { return }
         if reset {
             nextOffset = 0
             roots = []

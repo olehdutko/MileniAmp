@@ -290,3 +290,4 @@
 "bandcamp.error.server" = "Bandcamp error %d: %@";
 "bandcamp.error.network" = "Could not reach Bandcamp. Check the network connection.";
 "bandcamp.error.unknown" = "The Bandcamp request failed.";
+"bandcamp.error.serverDown" = "Bandcamp's Subsonic server (beta) failed with HTTP %d. Check that Subsonic is enabled in Bandcamp Fan Settings, or try again later.";
