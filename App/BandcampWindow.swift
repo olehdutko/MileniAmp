@@ -22,6 +22,8 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     var onDeliver: (([URL], _ autoplay: Bool) -> Void)?
 
     private static let pageSize = 100
+    /// Set on a successful sign-in, cleared by an explicit Disconnect, so a manual disconnect stays offline.
+    private static let autoConnectKey = "BandcampAutoConnect"
 
     private let store: any BandcampCredentialStore
     private let cache: BandcampCache
@@ -39,6 +41,8 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     private let spinner = NSProgressIndicator()
     private let hint = NSTextField(wrappingLabelWithString: "")
     private let settingsButton = NSButton()
+    private let forgetButton = NSButton()
+    private var hasSavedLogin = false
 
     private var client: SubsonicClient?
     private var roots: [Node] = []
@@ -66,11 +70,16 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
-        if client == nil, !isBusy, let saved = store.load() {
-            username.stringValue = saved.username
-            password.stringValue = saved.password
-            connect()
+        guard client == nil, !isBusy else { return }
+        if let saved = store.load() {
+            hasSavedLogin = true
+            if username.stringValue.isEmpty { username.stringValue = saved.username }
+            if password.stringValue.isEmpty { password.stringValue = saved.password }
+            if UserDefaults.standard.bool(forKey: Self.autoConnectKey) { connect() }
+        } else {
+            hasSavedLogin = false
         }
+        updateControls()
     }
 
     // MARK: - Layout
@@ -92,7 +101,10 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         hint.textColor = .secondaryLabelColor
         hint.setAccessibilityIdentifier("bandcamp.hint")
         configure(settingsButton, "bandcamp.openSettings", #selector(openSettingsClicked))
-        let guide = NSStackView(views: [hint, settingsButton])
+        configure(forgetButton, "bandcamp.forget", #selector(forgetClicked))
+        let guideButtons = NSStackView(views: [settingsButton, forgetButton])
+        guideButtons.spacing = 8
+        let guide = NSStackView(views: [hint, guideButtons])
         guide.orientation = .vertical
         guide.alignment = .leading
         guide.spacing = 6
@@ -187,6 +199,8 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         let hasSelection = !outline.selectedRowIndexes.isEmpty
         hint.stringValue = localized(signedIn ? "bandcamp.hint.connected" : "bandcamp.hint")
         settingsButton.isHidden = signedIn
+        forgetButton.isHidden = signedIn || !hasSavedLogin
+        forgetButton.isEnabled = !isBusy
         connectButton.title = localized(signedIn ? "bandcamp.disconnect" : "bandcamp.connect")
         connectButton.isEnabled = !isBusy || signedIn
         username.isEnabled = !signedIn
@@ -260,21 +274,32 @@ final class BandcampWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
             // after a real collection request succeeds.
             try await candidate.ping()
             try await self.loadAlbums(reset: true, using: candidate)
-            try? self.store.save(.init(username: login, password: secret))
+            if (try? self.store.save(.init(username: login, password: secret))) != nil { self.hasSavedLogin = true }
+            UserDefaults.standard.set(true, forKey: Self.autoConnectKey)
             self.client = candidate
         }
     }
 
     private func disconnect() {
+        // The login stays in the Keychain and in the fields, so reconnecting is one click.
         work?.cancel()
-        store.delete()
+        UserDefaults.standard.set(false, forKey: Self.autoConnectKey)
         client = nil
         roots = []
         canLoadMore = false
-        password.stringValue = ""
         search.stringValue = ""
         outline.reloadData()
-        setStatus(localized("bandcamp.status.signedOut"))
+        setStatus(localized("bandcamp.status.disconnected"))
+        updateControls()
+    }
+
+    @objc private func forgetClicked() {
+        store.delete()
+        hasSavedLogin = false
+        UserDefaults.standard.set(false, forKey: Self.autoConnectKey)
+        username.stringValue = ""
+        password.stringValue = ""
+        setStatus(localized("bandcamp.status.forgotten"))
         updateControls()
     }
 
